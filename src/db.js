@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam } = require('./waktu');
 
 const VERSI_SKEMA = 1;
+const GAYA_BAHASA_DEFAULT = 'Santai, hangat, akrab, dan sopan seperti teman dekat yang paham kesehatan. Pakai bahasa obrolan WA sehari-hari (aku/kamu, bukan bahasa buku/artikel atau "Anda").';
 
 function parseJsonAman(str, fallback = null) {
   if (!str) return fallback;
@@ -50,7 +51,7 @@ function buatDb(lokasiDb) {
       jid TEXT PRIMARY KEY,
       nama TEXT,
       status TEXT NOT NULL DEFAULT 'ONBOARDING',
-      gaya_bahasa TEXT NOT NULL DEFAULT 'Semi-santai, hangat, persuasif, dan tegas (firm) seperti personal trainer yang akrab tapi profesional. Pakai bahasa percakapan sehari-hari yang natural (aku/kamu atau panggil nama, bukan bahasa baku kaku seperti "Anda" atau "Bolehkah saya tahu").',
+      gaya_bahasa TEXT NOT NULL DEFAULT 'Santai, hangat, akrab, dan sopan seperti teman dekat yang paham kesehatan. Pakai bahasa obrolan WA sehari-hari (aku/kamu, bukan bahasa buku/artikel atau "Anda").',
       profil_json TEXT DEFAULT '{}',
       plan_json TEXT DEFAULT '{}',
       dibuat_pada TEXT NOT NULL,
@@ -143,9 +144,9 @@ function buatDb(lokasiDb) {
     if (ada) return ada;
     const sekarang = new Date().toISOString();
     db.prepare(`
-      INSERT INTO users (jid, nama, status, dibuat_pada, diperbarui_pada, terakhir_interaksi)
-      VALUES (?, ?, 'ONBOARDING', ?, ?, ?)
-    `).run(jid, namaDefault, sekarang, sekarang, tanggalHariIniISO());
+      INSERT INTO users (jid, nama, status, gaya_bahasa, dibuat_pada, diperbarui_pada, terakhir_interaksi)
+      VALUES (?, ?, 'ONBOARDING', ?, ?, ?, ?)
+    `).run(jid, namaDefault, GAYA_BAHASA_DEFAULT, sekarang, sekarang, tanggalHariIniISO());
     return getUser(jid);
   }
 
@@ -465,4 +466,4 @@ function buatDb(lokasiDb) {
   };
 }
 
-module.exports = { buatDb, buatKodeUndangan };
+module.exports = { buatDb, buatKodeUndangan, GAYA_BAHASA_DEFAULT };
