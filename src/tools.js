@@ -32,26 +32,56 @@ const SCHEMA_JADWAL_ITEM = {
 const TOOLS_ONBOARDING = [
   fn(
     'simpan_profil_sementara',
-    'Simpan informasi yang sudah diceritakan user selama wawancara onboarding agar tidak lupa di giliran berikutnya.',
+    'Simpan informasi yang sudah diceritakan user selama obrolan onboarding agar tidak lupa di giliran berikutnya.',
     {
       nama: { type: 'string', description: 'Nama panggilan user.' },
       gaya_bahasa: { type: 'string', description: 'Preferensi bahasa & gaya bicara user jika disebutkan.' },
+      usia_dan_postur: { type: 'string', description: 'Usia atau gambaran postur/BB/TB jika disebutkan user.' },
+      kondisi_fisik_dan_cedera: {
+        type: 'string',
+        description: 'WAJIB digali sebelum usul olahraga: riwayat cedera/nyeri (kaki, lutut, pinggang, bahu), penyakit/pantangan (tensi, gula, asma/sesak, GERD, obat rutin), atau "tidak ada cedera/keluhan khusus".',
+      },
       goals: { type: 'array', items: { type: 'string' }, description: 'Target kesehatan utama user.' },
-      kesibukan: { type: 'string', description: 'Ringkasan jam bangun, kerja, waktu luang, tidur.' },
-      sarana: { type: 'array', items: { type: 'string' }, description: 'Alat/sarana kesehatan yang dimiliki user.' },
-      hambatan: { type: 'string', description: 'Hambatan atau pemicu kendor sebelumnya.' },
-      catatan_tambahan: { type: 'string', description: 'Info penting lain (misal riwayat/kondisi umum yang perlu diperhatikan).' },
+      pola_makan_minum_tidur: { type: 'string', description: 'Ringkasan jam tidur/bangun, pola makan/ngemil, minum air/manis/kopi, atau rokok.' },
+      kesibukan: { type: 'string', description: 'Ringkasan jam kerja, ritme harian, dan waktu luang realistis.' },
+      sarana: { type: 'array', items: { type: 'string' }, description: 'Alat/sarana dan lingkungan sekitar yang dimiliki user.' },
+      preferensi_aktivitas: { type: 'string', description: 'Jenis aktivitas/olahraga yang disukai atau dihindari user.' },
+      hambatan: { type: 'string', description: 'Hambatan atau pemicu kendor dari pengalaman sebelumnya.' },
+      catatan_tambahan: { type: 'string', description: 'Info penting lain.' },
     },
   ),
   fn(
     'simpan_plan_user',
-    'Kunci daily plan, jadwal pengingat, dan profil user setelah user menyetujui (ACC) rencana yang ditawarkan. Mengubah status user menjadi AKTIF.',
+    'Simpan rencana konkret, panduan latihan/teknik, dan jadwal pengingat setelah user menyetujui rencana yang didiskusikan. WAJIB sudah menggali kondisi_fisik_dan_cedera terlebih dahulu. Mengubah status user menjadi AKTIF.',
     {
       nama: { type: 'string', description: 'Nama panggilan user.' },
-      gaya_bahasa: { type: 'string', description: 'Gaya bicara & bahasa yang disepakati (default: formal dan firm ala personal trainer).' },
-      ringkasan_plan: { type: 'string', description: 'Ringkasan padat daily plan user.' },
+      gaya_bahasa: { type: 'string', description: 'Gaya bicara & bahasa yang disepakati (default: semi-santai, hangat, persuasif, dan tegas ala personal trainer).' },
+      kondisi_fisik_dan_cedera: {
+        type: 'string',
+        description: 'Ringkasan kondisi fisik, cedera, atau pantangan gerak user (wajib diisi jika belum disimpan lewat simpan_profil_sementara).',
+      },
+      ringkasan_plan: { type: 'string', description: 'Ringkasan padat rencana kebiasaan harian user.' },
+      detail_program: {
+        type: 'object',
+        description: 'Detail operasional program yang konkret sesuai target user (olahraga, berhenti rokok, pola makan/BB, kontrol tensi/gula, atau tidur).',
+        properties: {
+          fokus_utama: { type: 'string', description: 'Fokus utama, misal "Latihan duduk low-impact", "Berhenti merokok bertahap", "Kontrol tensi & pola makan", atau "Perbaiki jam tidur".' },
+          takaran_dan_langkah: { type: 'string', description: 'Takaran spesifik: durasi/jarak/repetisi (olahraga), target pengurangan batang/hari (rokok), porsi/aturan makan (BB/gula/tensi), atau jam tidur target.' },
+          teknik_dan_panduan: { type: 'string', description: 'Panduan praktis: pemanasan/postur/intensitas (olahraga), trik atasi craving 5 menit (rokok), cara ukur tensi/gula yang benar, substitusi makan, atau rutinitas sebelum tidur.' },
+          plan_b: { type: 'string', description: 'Alternatif konkret saat hujan, capek, stres berat, lapar tengah malam, atau diajak nongkrong merokok.' },
+        },
+      },
+      kebiasaan_pendukung: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Kebiasaan pendukung konkret (misal minum air, pola tidur, porsi makan/minum manis).',
+      },
+      catatan_keamanan: {
+        type: 'string',
+        description: 'Hal yang harus dihindari atau tanda harus berhenti berdasarkan kondisi fisik/cedera user.',
+      },
       target_utama: { type: 'array', items: { type: 'string' }, description: 'Daftar target terukur user.' },
-      metrik_pantauan: { type: 'array', items: { type: 'string' }, description: 'Metrik yang akan dicatat harian/mingguan, misal ["olahraga", "kalori", "tensi", "berat_badan", "rokok"].' },
+      metrik_pantauan: { type: 'array', items: { type: 'string' }, description: 'Metrik yang akan dicatat harian/mingguan, misal ["olahraga", "kalori", "tensi", "berat_badan", "rokok", "air"].' },
       daftar_jadwal: {
         type: 'array',
         items: SCHEMA_JADWAL_ITEM,
@@ -154,9 +184,9 @@ function buatTemplateUndanganTeamHore(namaMember, kodeUndangan, botPhone = confi
     : `(Simpan nomor bot ini lalu kirim pesan: Halo, saya Team Hore ${kodeUndangan})`;
 
   return [
-    `Halo! Aku lagi mulai program hidup sehat pakai asisten WA *${config.botName}*.`,
-    `Boleh minta tolong jadi *Team Hore*-ku nggak? Gampang kok, nanti bot-nya cuma ngabarin singkat kalau aku lagi konsisten atau mulai kendor biar kamu bisa japri nyemangatin aku.`,
-    `Kalau berkenan, tinggal klik link ini terus langsung pencet kirim ya:\n${linkWa}`,
+    `Halo! Aku lagi mulai jaga pola hidup sehat bareng *${config.botName}*.`,
+    `Boleh minta tolong jadi *Team Hore*-ku nggak? Gampang kok, nanti dari nomor ini bakal dikabarin singkat kalau aku lagi rajin atau mulai kendor biar kamu bisa japri nyemangatin aku.`,
+    `Kalau berkenan, tinggal klik link ini terus langsung kirim ya:\n${linkWa}`,
   ].join('\n\n');
 }
 
@@ -164,9 +194,13 @@ function buatEksekutorTools(store) {
   return {
     async simpan_profil_sementara(args, ctx) {
       const profilUpdate = {};
+      if (args.usia_dan_postur) profilUpdate.usia_dan_postur = args.usia_dan_postur;
+      if (args.kondisi_fisik_dan_cedera) profilUpdate.kondisi_fisik_dan_cedera = args.kondisi_fisik_dan_cedera;
       if (args.goals) profilUpdate.goals = args.goals;
+      if (args.pola_makan_minum_tidur) profilUpdate.pola_makan_minum_tidur = args.pola_makan_minum_tidur;
       if (args.kesibukan) profilUpdate.kesibukan = args.kesibukan;
       if (args.sarana) profilUpdate.sarana = args.sarana;
+      if (args.preferensi_aktivitas) profilUpdate.preferensi_aktivitas = args.preferensi_aktivitas;
       if (args.hambatan) profilUpdate.hambatan = args.hambatan;
       if (args.catatan_tambahan) profilUpdate.catatan_tambahan = args.catatan_tambahan;
 
@@ -180,8 +214,24 @@ function buatEksekutorTools(store) {
 
     async simpan_plan_user(args, ctx) {
       const userLama = store.pastikanUser(ctx.jid);
+      const kondisiFisik = String(
+        args.kondisi_fisik_dan_cedera || userLama.profil?.kondisi_fisik_dan_cedera || '',
+      ).trim();
+
+      // Safety Gate: pastikan kondisi fisik / riwayat cedera / keluhan sudah digali sebelum menyepakati program olahraga
+      if (!kondisiFisik) {
+        return {
+          ok: false,
+          error:
+            'BELUM_SCREENING_FISIK: Kamu belum menggali kondisi fisik, riwayat cedera (kaki, lutut, pinggang, bahu), atau riwayat keluhan/penyakit user. Tanyakan dulu dengan santai supaya saran olahraganya benar-benar aman sebelum menyimpan rencana.',
+        };
+      }
+
       const planBaru = {
         ringkasan_plan: args.ringkasan_plan,
+        detail_program: args.detail_program || args.detail_latihan || null,
+        kebiasaan_pendukung: args.kebiasaan_pendukung || [],
+        catatan_keamanan: args.catatan_keamanan || '',
         target_utama: args.target_utama || userLama.profil?.goals || [],
         metrik_pantauan: args.metrik_pantauan || [],
         disetujui_pada: tanggalHariIniISO(),
@@ -189,6 +239,7 @@ function buatEksekutorTools(store) {
 
       const fields = {
         status: 'AKTIF',
+        profil: { kondisi_fisik_dan_cedera: kondisiFisik },
         plan: planBaru,
       };
       if (args.nama) fields.nama = args.nama;
