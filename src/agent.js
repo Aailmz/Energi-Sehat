@@ -1,6 +1,6 @@
 const config = require('./config');
-const { buatPromptOnboarding, buatPromptHarian } = require('./prompts');
-const { TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = require('./tools');
+const { buatPromptGrillMe, buatPromptRefleksi, buatPromptOnboarding, buatPromptHarian } = require('./prompts');
+const { TOOLS_GRILL_ME, TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = require('./tools');
 
 const MAX_TOOL_ITERATIONS = 6;
 const TOOL_PENCATAT = new Set(['catat_log_harian', 'simpan_plan_user', 'tambah_jadwal', 'hapus_jadwal', 'perbarui_plan', 'ubah_gaya_bahasa']);
@@ -9,6 +9,70 @@ const POLA_KLAIM_PLAN_TERSIMPAN = /\b(?:rencana(?:nya)?|plan(?:nya)?|jadwal(?:ny
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
 const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
 
+/**
+ * Tentukan tahap onboarding saat ini:
+ * - 'GRILL_ME': gali keseharian utuh (kesibukan, pola makan/minum/tidur, kondisi fisik/cedera)
+ * - 'REFLEKSI': beri rangkuman + insight nyata + kembalikan pilihan fokus ke user (belum nodong jadwal)
+ * - 'SUSUN_RENCANA': bahas solusi konkret sesuai fokus pilihan user + kenalkan pengingat + simpan plan
+ */
+function tentukanTahapOnboarding(user, history, teksBaru) {
+  const p = user.profil || {};
+  const teks = String(teksBaru || '');
+  const userMintaLangsung = /\b(setuju|kunci|buatkan\s+(?:plan|rencana|jadwal)|langsung\s+jadwal|gas\s+jam)\b/i.test(teks);
+  if (userMintaLangsung) return 'SUSUN_RENCANA';
+  if (p._sudah_refleksi) return 'SUSUN_RENCANA';
+
+  const intiLengkap = Boolean(p.kesibukan && p.pola_makan_minum_tidur && p.kondisi_fisik_dan_cedera);
+  const aspekTambahan = [
+    p.sarana && p.sarana.length ? 'ok' : '',
+    p.hambatan,
+    p.goals && p.goals.length ? 'ok' : '',
+    p.preferensi_aktivitas,
+    p.catatan_tambahan,
+  ].filter(Boolean).length;
+
+  // Hitung giliran substantif (abaikan sapaan singkat "p"/"halo" dan balasan 1 kata nama)
+  const giliranUser = history.filter((h) => h.role === 'user');
+  const giliranSubstantif = giliranUser.filter((h, idx) => idx >= 1 && String(h.content || '').trim().length > 1).length;
+
+  // Pengaman anti-stuck: kalau user sudah bilang mau coba setelah ngobrol cukup panjang -> langsung boleh susun rencana
+  if (giliranSubstantif >= 5 && /\b(mau\s+coba|boleh\s+coba|boleh\s+tuh|oke\s+deh|siap\s+mulai)\b/i.test(teks)) {
+    return 'SUSUN_RENCANA';
+  }
+
+  // Masuk REFLEKSI saat 3 inti lengkap + cukup dalam, ATAU pengaman anti-stuck di giliran substantif >= 6
+  if ((intiLengkap && (aspekTambahan >= 1 || giliranSubstantif >= 4)) || giliranSubstantif >= 6) {
+    return 'REFLEKSI';
+  }
+  return 'GRILL_ME';
+}
+
+/**
+ * Pecah balasan panjang berparagraf menjadi beberapa bubble chat WA terpisah,
+ * sambil tetap menjaga blok daftar poin tetap menyatu di satu bubble.
+ */
+function pecahBubble(teks) {
+  const bersih = rapikanJawaban(teks);
+  if (!bersih) return [];
+  const bagian = bersih
+    .split(/\n\s*\n/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (bagian.length <= 1) return bagian;
+
+  // Gabungkan judul pendek berakhiran ":" dengan daftar poin di paragraf berikutnya
+  const hasil = [];
+  for (const b of bagian) {
+    const prev = hasil[hasil.length - 1];
+    const isDaftar = /^(?:[-•*]|\d+\.)\s+/.test(b);
+    if (prev && isDaftar && prev.endsWith(':')) {
+      hasil[hasil.length - 1] = `${prev}\n${b}`;
+    } else {
+      hasil.push(b);
+    }
+  }
+  return hasil;
+}
 function rapikanJawaban(teks) {
   return String(teks || '')
     .trim()
@@ -111,29 +175,35 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
     const isPesanPertama = history.length === 0;
     const isOnboarding = user.status === 'ONBOARDING';
 
-    // Sapaan singkat pertama kali: langsung kirim sambutan hangat & lengkap (pasti sebut nama bot, 10-15 menit, & Voice Note)
+    // Sapaan singkat pertama kali: langsung kirim sambutan hangat & lengkap sebagai 2 bubble terpisah
     if (isOnboarding && isPesanPertama && POLA_SAPAAN_RINGKAS.test(String(teks || '').trim())) {
       const sapaan = user.nama ? `Halo ${user.nama}!` : 'Halo!';
-      const pesanSambutan = [
-        `${sapaan} Kenalin, aku dari *${config.botName}*. Sebelum mulai, kita ngobrol santai dulu sekitar *10–15 menit* ya biar rencananya pas sama keseharian kamu. Bebas balas pakai *Voice Note* juga biar lebih enak cerita.`,
-        'Sekarang lagi ada hal soal kesehatan yang pengen dibenahi kayak berat badan, tidur, rokok, atau gerak rutin, atau belum kepikiran apa-apa?',
-      ].join('\n\n');
+      const pertanyaanPembuka = user.nama
+        ? 'Sekarang lagi ada hal soal kesehatan yang pengen dibenahi kayak berat badan, tidur, rokok, atau gerak rutin, atau belum kepikiran apa-apa?'
+        : 'Biar makin akrab, enaknya aku panggil kamu siapa nih?';
+      const bubble1 = `${sapaan} Kenalin, aku dari *${config.botName}*. Kita ngobrol santai dulu sekitar *10–15 menit* ya biar aku benar-benar kenal keseharian kamu. Bebas balas pakai *Voice Note* juga biar lebih enak cerita.`;
+      const bubble2 = pertanyaanPembuka;
       store.tambahHistory(jid, 'user', teks);
-      store.tambahHistory(jid, 'assistant', pesanSambutan);
+      store.tambahHistory(jid, 'assistant', `${bubble1}\n\n${bubble2}`);
       store.sentuhInteraksi(jid);
-      return [pesanSambutan];
+      return [bubble1, bubble2];
     }
 
     const tier = isOnboarding ? 'smart' : 'cheap';
-    const tools = isOnboarding ? TOOLS_ONBOARDING : TOOLS_HARIAN;
-    const systemPrompt = isOnboarding
-      ? buatPromptOnboarding(user, isPesanPertama)
-      : buatPromptHarian(
+    const tahap = isOnboarding ? tentukanTahapOnboarding(user, history, teks) : 'HARIAN';
+    const tools = !isOnboarding ? TOOLS_HARIAN : tahap === 'SUSUN_RENCANA' ? TOOLS_ONBOARDING : TOOLS_GRILL_ME;
+    const systemPrompt = !isOnboarding
+      ? buatPromptHarian(
           user,
           store.getJadwalUser(jid),
           store.getLogRentang(jid, 7),
           store.getTeamHoreMember(jid),
-        );
+        )
+      : tahap === 'GRILL_ME'
+        ? buatPromptGrillMe(user, isPesanPertama)
+        : tahap === 'REFLEKSI'
+          ? buatPromptRefleksi(user)
+          : buatPromptOnboarding(user, isPesanPertama);
 
     const messages = [
       { role: 'system', content: systemPrompt },
@@ -173,7 +243,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
         }
 
         // Pengaman anti-klaim palsu untuk mode onboarding (rencana/jadwal diklaim tersimpan padahal simpan_plan_user belum sukses)
-        if (isOnboarding && !toolSukses.has('simpan_plan_user') && !sudahTegurKlaim && POLA_KLAIM_PLAN_TERSIMPAN.test(isi)) {
+        if (isOnboarding && tahap === 'SUSUN_RENCANA' && !toolSukses.has('simpan_plan_user') && !sudahTegurKlaim && POLA_KLAIM_PLAN_TERSIMPAN.test(isi)) {
           sudahTegurKlaim = true;
           messages.push({
             role: 'user',
@@ -198,12 +268,17 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
           continue;
         }
 
+        // Tandai refleksi selesai agar giliran berikutnya bisa lanjut ke tahap penyusunan rencana
+        if (tahap === 'REFLEKSI') {
+          store.updateUser(jid, { profil: { _sudah_refleksi: true } });
+        }
+
         // Simpan ke riwayat percakapan
         store.tambahHistory(jid, 'user', teks);
         store.tambahHistory(jid, 'assistant', isi);
         store.sentuhInteraksi(jid);
 
-        return [isi, ...konteks.pesanTambahan];
+        return [...pecahBubble(isi), ...konteks.pesanTambahan];
       }
 
       // Eksekusi setiap tool_call
@@ -246,4 +321,4 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
   };
 }
 
-module.exports = { buatAgent, rapikanJawaban, POLA_KODE_HORE };
+module.exports = { buatAgent, rapikanJawaban, pecahBubble, tentukanTahapOnboarding, POLA_KODE_HORE };

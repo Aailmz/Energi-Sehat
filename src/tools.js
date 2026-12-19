@@ -340,7 +340,10 @@ function buatEksekutorTools(store) {
   };
 }
 
+const TOOLS_GRILL_ME = [TOOLS_ONBOARDING[0]];
+
 module.exports = {
+  TOOLS_GRILL_ME,
   TOOLS_ONBOARDING,
   TOOLS_HARIAN,
   buatEksekutorTools,
