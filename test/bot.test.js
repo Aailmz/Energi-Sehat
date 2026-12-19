@@ -227,6 +227,63 @@ test('agent: pengaman anti-klaim palsu menegur AI jika belum panggil tool pencat
   store.close();
 });
 
+test('agent: pengaman anti-klaim palsu onboarding menegur AI jika belum panggil simpan_plan_user', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628223@s.whatsapp.net';
+  store.updateUser(jid, {
+    nama: 'Budi',
+    status: 'ONBOARDING',
+    profil: { kondisi_fisik_dan_cedera: 'Tidak ada cedera khusus' },
+  });
+
+  let panggilan = 0;
+  const mockLlm = {
+    async panggilChat() {
+      panggilan++;
+      if (panggilan === 1) {
+        return {
+          choices: [{ message: { role: 'assistant', content: 'Siap Budi, rencananya udah aku simpan rapi ya untuk jam 4 sore.' } }],
+        };
+      }
+      if (panggilan === 2) {
+        return {
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'tc_plan_fix',
+                    type: 'function',
+                    function: {
+                      name: 'simpan_plan_user',
+                      arguments: JSON.stringify({
+                        ringkasan_plan: 'Minum air & peregangan sore',
+                        daftar_jadwal: [{ nama_rutinitas: 'Minum & peregangan', hari_pola: 'hari_kerja', jam_wib: '16:00' }],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      return { choices: [{ message: { role: 'assistant', content: 'Siap Budi, jadwal jam 4 sore udah aku catat ya.' } }] };
+    },
+  };
+
+  const agent = buatAgent({ store, llm: mockLlm });
+  const balasan = await agent.prosesPesan({ jid, teks: 'oke gas jam 4 sore aja' });
+
+  assert.equal(panggilan, 3);
+  assert.equal(store.getUser(jid).status, 'AKTIF');
+  assert.equal(store.getJadwalUser(jid).length, 1);
+  assert.match(balasan[0], /jam 4 sore/i);
+  store.close();
+});
+
 test('team hore: aktivasi kode, notif member, tolak diri sendiri, dan berhenti', async () => {
   const store = buatDb(':memory:');
   const memberJid = '628333@s.whatsapp.net';

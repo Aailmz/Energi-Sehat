@@ -4,7 +4,8 @@ const { TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = require('./tools'
 
 const MAX_TOOL_ITERATIONS = 6;
 const TOOL_PENCATAT = new Set(['catat_log_harian', 'simpan_plan_user', 'tambah_jadwal', 'hapus_jadwal', 'perbarui_plan', 'ubah_gaya_bahasa']);
-const POLA_KLAIM_TERCATAT = /\b(?:sudah|udah|telah|berhasil)\s+(?:(?:aku|saya|ku)\s*)?(?:di)?(?:catat|simpan|rekam)|(?<!nanti\s|akan\s|mau\s)\b(?:aku|saya)\s+(?:catat|simpan)\b|\btercatat\b|\bdicatat\b|\btersimpan\b/i;
+const POLA_KLAIM_TERCATAT = /\b(?:sudah|udah|telah|berhasil)\s+(?:(?:aku|saya|ku)\s*)?(?:di)?(?:catat|catet|simpan|rekam|kunci|aktifkan)|(?<!nanti\s|akan\s|mau\s)\b(?:aku|saya)\s+(?:catat|catet|simpan)\b|\btercatat\b|\bdicatat\b|\btersimpan\b/i;
+const POLA_KLAIM_PLAN_TERSIMPAN = /\b(?:rencana(?:nya)?|plan(?:nya)?|jadwal(?:nya)?|program(?:nya)?)\b.{0,40}\b(?:sudah|udah|telah|resmi)\b.{0,25}\b(?:simpan|catat|catet|kunci|aktif|jadwalkan)\b|\b(?:sudah|udah|telah)\s+(?:aku|saya)\s+(?:simpan|catat|catet|kunci|aktifkan)\b/i;
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
 const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
 
@@ -169,6 +170,19 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
         const isi = rapikanJawaban(pesanAi.content);
         if (!isi) {
           return ['Maaf, balasan kosong dari server AI. Bisa coba kirim lagi?'];
+        }
+
+        // Pengaman anti-klaim palsu untuk mode onboarding (rencana/jadwal diklaim tersimpan padahal simpan_plan_user belum sukses)
+        if (isOnboarding && !toolSukses.has('simpan_plan_user') && !sudahTegurKlaim && POLA_KLAIM_PLAN_TERSIMPAN.test(isi)) {
+          sudahTegurKlaim = true;
+          messages.push({
+            role: 'user',
+            content:
+              '[PESAN SISTEM] Kamu barusan menyatakan rencana/jadwal sudah disimpan atau aktif, padahal tool `simpan_plan_user` BELUM berhasil dipanggil di giliran ini. ' +
+              'Jika user sudah setuju dengan rencana & jadwalnya, PANGGIL tool `simpan_plan_user` SEKARANG (sertakan `kondisi_fisik_dan_cedera`, `detail_program`, dan `daftar_jadwal`). ' +
+              'Jika user belum setuju atau screening fisik belum selesai, tulis ulang jawabanmu tanpa mengklaim rencana sudah disimpan. Jangan sebut pesan sistem ini.',
+          });
+          continue;
         }
 
         // Pengaman anti-klaim palsu untuk mode harian
