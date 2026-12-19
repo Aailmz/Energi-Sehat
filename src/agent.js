@@ -6,6 +6,7 @@ const MAX_TOOL_ITERATIONS = 6;
 const TOOL_PENCATAT = new Set(['catat_log_harian', 'simpan_plan_user', 'tambah_jadwal', 'hapus_jadwal', 'perbarui_plan', 'ubah_gaya_bahasa']);
 const POLA_KLAIM_TERCATAT = /\b(?:sudah|udah|telah|berhasil)\s+(?:(?:aku|saya|ku)\s*)?(?:di)?(?:catat|simpan|rekam)|(?<!nanti\s|akan\s|mau\s)\b(?:aku|saya)\s+(?:catat|simpan)\b|\btercatat\b|\bdicatat\b|\btersimpan\b/i;
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
+const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
 
 function rapikanJawaban(teks) {
   return String(teks || '')
@@ -55,9 +56,9 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
         ditangani: true,
         balasan: [
           [
-            `Halo *${namaSup}*! Terima kasih sudah bergabung jadi *Team Hore* untuk *${namaMember}* di *${config.botName}*.`,
-            `Tugasmu simpel: kamu tidak perlu repot atur apa-apa. Aku akan mengabarimu secara singkat kalau *${namaMember}* lagi konsisten atau mulai kendor beberapa hari, supaya kamu bisa langsung japri untuk menyemangatinya.`,
-            `Kalau suatu saat kamu ingin berhenti jadi Team Hore, cukup ketik *berhenti team hore*. Kalau kamu sendiri juga mau ikut program hidup sehat 1-on-1, tinggal chat *mulai* ya!`,
+            `Halo *${namaSup}*! Makasih banget udah mau jadi *Team Hore* buat *${namaMember}*.`,
+            `Tenang aja, nggak ribet kok. Nanti aku kabarin singkat kalau *${namaMember}* lagi rajin atau mulai agak kendor, biar kamu bisa langsung japri nyemangatin dia.`,
+            `Kapan pun mau berhenti tinggal balas *berhenti team hore*, atau kalau kamu sendiri mau ikut dibantu jaga pola hidup sehat, tinggal ketik *mulai* ya.`,
           ].join('\n\n'),
         ],
       };
@@ -109,6 +110,19 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
     const isPesanPertama = history.length === 0;
     const isOnboarding = user.status === 'ONBOARDING';
 
+    // Sapaan singkat pertama kali: langsung kirim sambutan hangat & lengkap (pasti sebut nama bot, 10-15 menit, & Voice Note)
+    if (isOnboarding && isPesanPertama && POLA_SAPAAN_RINGKAS.test(String(teks || '').trim())) {
+      const sapaan = user.nama ? `Halo ${user.nama}!` : 'Halo!';
+      const pesanSambutan = [
+        `${sapaan} Kenalin, aku dari *${config.botName}*. Sebelum mulai, kita ngobrol santai dulu sekitar *10–15 menit* ya biar rencananya pas sama keseharian kamu. Bebas balas pakai *Voice Note* juga biar lebih enak cerita.`,
+        'Sekarang lagi ada hal soal kesehatan yang pengen dibenahi kayak berat badan, tidur, rokok, atau gerak rutin, atau belum kepikiran apa-apa?',
+      ].join('\n\n');
+      store.tambahHistory(jid, 'user', teks);
+      store.tambahHistory(jid, 'assistant', pesanSambutan);
+      store.sentuhInteraksi(jid);
+      return [pesanSambutan];
+    }
+
     const tier = isOnboarding ? 'smart' : 'cheap';
     const tools = isOnboarding ? TOOLS_ONBOARDING : TOOLS_HARIAN;
     const systemPrompt = isOnboarding
@@ -142,12 +156,12 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
         });
       } catch (err) {
         console.error(`❌ Error LLM (${tier}):`, err.message);
-        return ['Maaf, sistem AI sedang mengalami gangguan sementara. Coba kirim ulang sebentar lagi ya.'];
+        return ['Maaf nih, koneksiku lagi agak bermasalah sebentar. Coba kirim ulang ya.'];
       }
 
       const pesanAi = completion.choices?.[0]?.message;
       if (!pesanAi) {
-        return ['Maaf, aku gagal memproses pesan barusan. Bisa diulangi sebentar?'];
+        return ['Maaf, pesan barusan agak kepotong di aku. Bisa diulangi sebentar?'];
       }
       messages.push(pesanAi);
 

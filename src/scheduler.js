@@ -91,8 +91,8 @@ function buatScheduler({ store, llm, kirimPesan }) {
 
       const pesan = [
         `Halo *${namaSup}*,`,
-        `Sepertinya *${namaMember}* mulai agak kendor nih, sudah *${hariKosong} hari* belum ada catatan aktivitas di *${config.botName}*.`,
-        `Kalau sempat, boleh tolong dijapri atau disemangatin lagi ya biar kembali on-track!`,
+        `Kayaknya *${namaMember}* lagi mulai kendor nih, udah *${hariKosong} hari* belum ada kabar aktivitasnya.`,
+        `Kalau lagi senggang, boleh tolong dijapri atau disemangatin lagi ya biar semangatnya balik!`,
       ].join('\n\n');
 
       try {
