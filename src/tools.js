@@ -29,32 +29,43 @@ const SCHEMA_JADWAL_ITEM = {
   required: ['nama_rutinitas', 'hari_pola', 'jam_wib'],
 };
 
+const PROPS_PROFIL_USER = {
+  nama: { type: 'string', description: 'Nama panggilan user.' },
+  umur: { type: 'integer', description: 'Usia user dalam tahun (angka bulat, misal 32).' },
+  jenis_kelamin: { type: 'string', enum: ['L', 'P'], description: 'Jenis kelamin user: "L" (laki-laki) atau "P" (perempuan).' },
+  gaya_bahasa: { type: 'string', description: 'Preferensi bahasa & gaya bicara user jika disebutkan.' },
+  usia_dan_postur: { type: 'string', description: 'Gambaran postur/TB/BB jika disebutkan user.' },
+  kondisi_fisik_dan_cedera: {
+    type: 'string',
+    description: 'WAJIB digali sebelum usul olahraga: riwayat cedera/nyeri (kaki, lutut, pinggang, bahu), penyakit/pantangan (tensi, gula, asma/sesak, GERD, obat rutin), atau "tidak ada cedera/keluhan khusus".',
+  },
+  goals: { type: 'array', items: { type: 'string' }, description: 'Target kesehatan utama user.' },
+  pola_makan_minum_tidur: { type: 'string', description: 'Ringkasan jam tidur/bangun, pola makan/ngemil, minum air/manis/kopi, atau rokok.' },
+  kesibukan: { type: 'string', description: 'Ringkasan jam kerja, ritme harian, dan waktu luang realistis.' },
+  sarana: { type: 'array', items: { type: 'string' }, description: 'Alat/sarana dan lingkungan sekitar yang dimiliki user.' },
+  preferensi_aktivitas: { type: 'string', description: 'Jenis aktivitas/olahraga yang disukai atau dihindari user.' },
+  hambatan: { type: 'string', description: 'Hambatan atau pemicu kendor dari pengalaman sebelumnya.' },
+  domisili: { type: 'string', description: 'Kota/daerah tempat tinggal user (digali bertahap secara natural).' },
+  pekerjaan_dan_lokasi_kerja: { type: 'string', description: 'Bidang pekerjaan atau lokasi kerja user (digali bertahap secara natural).' },
+  status_keluarga: { type: 'string', description: 'Status keluarga, misal "lajang", "menikah", "menikah, 2 anak" (digali bertahap secara natural).' },
+  etnis_atau_budaya: { type: 'string', description: 'Latar etnis/daerah/budaya jika tersirat dari obrolan, misal "Jawa", "Sunda", "Minang" (jangan ditanya frontal).' },
+  kebiasaan_lain: { type: 'string', description: 'Hobi, kebiasaan harian lain, atau preferensi makanan/aktivitas.' },
+  catatan_tambahan: { type: 'string', description: 'Info penting lain.' },
+};
+
 const TOOLS_ONBOARDING = [
   fn(
     'simpan_profil_sementara',
     'Simpan informasi yang sudah diceritakan user selama obrolan onboarding agar tidak lupa di giliran berikutnya.',
-    {
-      nama: { type: 'string', description: 'Nama panggilan user.' },
-      gaya_bahasa: { type: 'string', description: 'Preferensi bahasa & gaya bicara user jika disebutkan.' },
-      usia_dan_postur: { type: 'string', description: 'Usia atau gambaran postur/BB/TB jika disebutkan user.' },
-      kondisi_fisik_dan_cedera: {
-        type: 'string',
-        description: 'WAJIB digali sebelum usul olahraga: riwayat cedera/nyeri (kaki, lutut, pinggang, bahu), penyakit/pantangan (tensi, gula, asma/sesak, GERD, obat rutin), atau "tidak ada cedera/keluhan khusus".',
-      },
-      goals: { type: 'array', items: { type: 'string' }, description: 'Target kesehatan utama user.' },
-      pola_makan_minum_tidur: { type: 'string', description: 'Ringkasan jam tidur/bangun, pola makan/ngemil, minum air/manis/kopi, atau rokok.' },
-      kesibukan: { type: 'string', description: 'Ringkasan jam kerja, ritme harian, dan waktu luang realistis.' },
-      sarana: { type: 'array', items: { type: 'string' }, description: 'Alat/sarana dan lingkungan sekitar yang dimiliki user.' },
-      preferensi_aktivitas: { type: 'string', description: 'Jenis aktivitas/olahraga yang disukai atau dihindari user.' },
-      hambatan: { type: 'string', description: 'Hambatan atau pemicu kendor dari pengalaman sebelumnya.' },
-      catatan_tambahan: { type: 'string', description: 'Info penting lain.' },
-    },
+    PROPS_PROFIL_USER,
   ),
   fn(
     'simpan_plan_user',
     'Simpan rencana konkret, panduan latihan/teknik, dan jadwal pengingat setelah user menyetujui rencana yang didiskusikan. WAJIB sudah menggali kondisi_fisik_dan_cedera terlebih dahulu. Mengubah status user menjadi AKTIF.',
     {
       nama: { type: 'string', description: 'Nama panggilan user.' },
+      umur: { type: 'integer', description: 'Usia user dalam tahun jika belum tersimpan.' },
+      jenis_kelamin: { type: 'string', enum: ['L', 'P'], description: 'Jenis kelamin user ("L" atau "P") jika belum tersimpan.' },
       gaya_bahasa: { type: 'string', description: 'Gaya bicara & bahasa yang disepakati (default: semi-santai, hangat, persuasif, dan tegas ala personal trainer).' },
       kondisi_fisik_dan_cedera: {
         type: 'string',
@@ -152,6 +163,11 @@ const TOOLS_HARIAN = [
     ['ringkasan_plan'],
   ),
   fn(
+    'perbarui_profil_user',
+    'Perbarui atau lengkapi profil user secara diam-diam di belakang layar setiap kali ada informasi baru yang muncul di obrolan harian (misal domisili, tempat kerja, status keluarga, etnis/budaya, umur, jenis kelamin, kondisi fisik, atau kebiasaan lain).',
+    PROPS_PROFIL_USER,
+  ),
+  fn(
     'ubah_gaya_bahasa',
     'Ubah bahasa atau gaya bicara bot sesuai permintaan user (misal bahasa Jawa, Sunda, gaul, santai, atau kembali ke formal & tegas).',
     {
@@ -190,27 +206,48 @@ function buatTemplateUndanganTeamHore(namaMember, kodeUndangan, botPhone = confi
   ].join('\n\n');
 }
 
+function kumpulkanUpdateProfil(args) {
+  const profilUpdate = {};
+  const kunciLangsung = [
+    'umur',
+    'jenis_kelamin',
+    'usia_dan_postur',
+    'kondisi_fisik_dan_cedera',
+    'goals',
+    'pola_makan_minum_tidur',
+    'kesibukan',
+    'sarana',
+    'preferensi_aktivitas',
+    'hambatan',
+    'domisili',
+    'pekerjaan_dan_lokasi_kerja',
+    'status_keluarga',
+    'etnis_atau_budaya',
+    'kebiasaan_lain',
+    'catatan_tambahan',
+  ];
+  for (const k of kunciLangsung) {
+    if (args[k] !== undefined && args[k] !== null && args[k] !== '') {
+      profilUpdate[k] = args[k];
+    }
+  }
+  const fields = {};
+  if (Object.keys(profilUpdate).length > 0) fields.profil = profilUpdate;
+  if (args.nama) fields.nama = args.nama;
+  if (args.gaya_bahasa) fields.gaya_bahasa = args.gaya_bahasa;
+  return fields;
+}
+
 function buatEksekutorTools(store) {
+  async function simpanProfilHelper(args, ctx) {
+    const fields = kumpulkanUpdateProfil(args);
+    const updated = store.updateUser(ctx.jid, fields);
+    return { ok: true, nama: updated.nama, profil: updated.profil, gaya_bahasa: updated.gaya_bahasa };
+  }
+
   return {
-    async simpan_profil_sementara(args, ctx) {
-      const profilUpdate = {};
-      if (args.usia_dan_postur) profilUpdate.usia_dan_postur = args.usia_dan_postur;
-      if (args.kondisi_fisik_dan_cedera) profilUpdate.kondisi_fisik_dan_cedera = args.kondisi_fisik_dan_cedera;
-      if (args.goals) profilUpdate.goals = args.goals;
-      if (args.pola_makan_minum_tidur) profilUpdate.pola_makan_minum_tidur = args.pola_makan_minum_tidur;
-      if (args.kesibukan) profilUpdate.kesibukan = args.kesibukan;
-      if (args.sarana) profilUpdate.sarana = args.sarana;
-      if (args.preferensi_aktivitas) profilUpdate.preferensi_aktivitas = args.preferensi_aktivitas;
-      if (args.hambatan) profilUpdate.hambatan = args.hambatan;
-      if (args.catatan_tambahan) profilUpdate.catatan_tambahan = args.catatan_tambahan;
-
-      const fields = { profil: profilUpdate };
-      if (args.nama) fields.nama = args.nama;
-      if (args.gaya_bahasa) fields.gaya_bahasa = args.gaya_bahasa;
-
-      const updated = store.updateUser(ctx.jid, fields);
-      return { ok: true, nama: updated.nama, profil: updated.profil, gaya_bahasa: updated.gaya_bahasa };
-    },
+    simpan_profil_sementara: simpanProfilHelper,
+    perbarui_profil_user: simpanProfilHelper,
 
     async simpan_plan_user(args, ctx) {
       const userLama = store.pastikanUser(ctx.jid);
@@ -237,9 +274,13 @@ function buatEksekutorTools(store) {
         disetujui_pada: tanggalHariIniISO(),
       };
 
+      const profilTambahan = { kondisi_fisik_dan_cedera: kondisiFisik };
+      if (args.umur) profilTambahan.umur = args.umur;
+      if (args.jenis_kelamin) profilTambahan.jenis_kelamin = args.jenis_kelamin;
+
       const fields = {
         status: 'AKTIF',
-        profil: { kondisi_fisik_dan_cedera: kondisiFisik },
+        profil: profilTambahan,
         plan: planBaru,
       };
       if (args.nama) fields.nama = args.nama;
