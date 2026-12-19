@@ -2,8 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { normalisasiJam, cocokHari, selisihHariISO } = require('../src/waktu');
-const { buatDb } = require('../src/db');
-const { buatAgent } = require('../src/agent');
+const { buatDb, GAYA_BAHASA_DEFAULT } = require('../src/db');
+const { buatAgent, pecahBubble, tentukanTahapOnboarding } = require('../src/agent');
 const { buatScheduler } = require('../src/scheduler');
 
 test('waktu: normalisasiJam, cocokHari, dan selisihHariISO', () => {
@@ -29,10 +29,57 @@ test('agent: sapaan pertama singkat langsung kirim sambutan lengkap Energi Sehat
   });
 
   const balasan = await agent.prosesPesan({ jid: '6280001@s.whatsapp.net', teks: 'p', namaPengirim: 'Budi' });
+  assert.equal(balasan.length, 2); // 2 bubble terpisah
   assert.match(balasan[0], /Energi Sehat/i);
   assert.match(balasan[0], /10–15 menit/i);
   assert.match(balasan[0], /Voice Note/i);
   assert.equal(store.getHistory('6280001@s.whatsapp.net').length, 2);
+  store.close();
+});
+
+test('agent: pecahBubble pisah paragraf jadi bubble WA dan gabung judul daftar', () => {
+  const bubbles = pecahBubble('Paragraf satu.\n\nParagraf dua.\n\nJadwal:\n\n1. Pagi\n2. Sore');
+  assert.equal(bubbles.length, 3);
+  assert.equal(bubbles[0], 'Paragraf satu.');
+  assert.equal(bubbles[1], 'Paragraf dua.');
+  assert.match(bubbles[2], /Jadwal:\n1\. Pagi/);
+});
+
+test('agent: 3 tahap onboarding (GRILL_ME -> REFLEKSI -> SUSUN_RENCANA)', () => {
+  const userKurang = { profil: { kesibukan: 'kerja laptop', kondisi_fisik_dan_cedera: 'aman' } };
+  assert.equal(tentukanTahapOnboarding(userKurang, [], 'kerja'), 'GRILL_ME');
+
+  const userLengkap = {
+    profil: {
+      kesibukan: 'kerja laptop',
+      pola_makan_minum_tidur: 'tidur random',
+      kondisi_fisik_dan_cedera: 'aman',
+      sarana: ['tanpa alat'],
+    },
+  };
+  assert.equal(tentukanTahapOnboarding(userLengkap, [], 'pules, random tidurnya'), 'REFLEKSI');
+
+  const userSudahRefleksi = { profil: { ...userLengkap.profil, _sudah_refleksi: true } };
+  assert.equal(tentukanTahapOnboarding(userSudahRefleksi, [], 'mau benahi jam tidur dulu'), 'SUSUN_RENCANA');
+
+  // Pengaman anti-stuck: setelah 6 giliran substantif tetap masuk REFLEKSI meski 1 field belum terisi
+  const historyPanjang = [
+    { role: 'user', content: 'p' },
+    { role: 'user', content: 'Mirza' },
+    { role: 'user', content: 'kerja laptop' },
+    { role: 'user', content: 'tidur random' },
+    { role: 'user', content: 'makan biasa' },
+    { role: 'user', content: 'tinggal di komplek' },
+    { role: 'user', content: 'suka main game' },
+  ];
+  assert.equal(tentukanTahapOnboarding(userKurang, historyPanjang, 'iya'), 'REFLEKSI');
+  assert.equal(tentukanTahapOnboarding(userKurang, historyPanjang, 'aku mau coba deh'), 'SUSUN_RENCANA');
+});
+
+test('db: pastikanUser selalu mengisi GAYA_BAHASA_DEFAULT terbaru secara eksplisit', () => {
+  const store = buatDb(':memory:');
+  const u = store.pastikanUser('628888@s.whatsapp.net', 'Tes');
+  assert.equal(u.gaya_bahasa, GAYA_BAHASA_DEFAULT);
   store.close();
 });
 
