@@ -42,7 +42,7 @@ async function main() {
   console.log('  /jadwal          Lihat jadwal pengingat user aktif');
   console.log('  /log             Lihat log 7 hari terakhir');
   console.log('  /foto <path>     Simulasi kirim foto (makanan/tensi/timbangan)');
-  console.log('  /reset           Hapus riwayat chat user aktif');
+  console.log('  /reset           Hapus total data user aktif (ulang onboarding dari nol)');
   console.log('  /exit            Keluar\n');
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -82,8 +82,8 @@ async function main() {
       }
 
       if (teks === '/reset') {
-        store.resetHistory(currentUser.jid);
-        console.log('🧹 Riwayat chat direset.\n');
+        store.hapusUser(currentUser.jid);
+        console.log('🧹 Data user (profil, plan, jadwal, log, & riwayat chat) direset total.\n');
         return promptUser();
       }
 

@@ -50,7 +50,7 @@ function buatDb(lokasiDb) {
       jid TEXT PRIMARY KEY,
       nama TEXT,
       status TEXT NOT NULL DEFAULT 'ONBOARDING',
-      gaya_bahasa TEXT NOT NULL DEFAULT 'Formal dan tegas (firm) seperti seorang personal trainer yang suportif.',
+      gaya_bahasa TEXT NOT NULL DEFAULT 'Semi-santai, hangat, persuasif, dan tegas (firm) seperti personal trainer yang akrab tapi profesional. Pakai bahasa percakapan sehari-hari yang natural (aku/kamu atau panggil nama, bukan bahasa baku kaku seperti "Anda" atau "Bolehkah saya tahu").',
       profil_json TEXT DEFAULT '{}',
       plan_json TEXT DEFAULT '{}',
       dibuat_pada TEXT NOT NULL,
@@ -418,6 +418,15 @@ function buatDb(lokasiDb) {
     db.prepare('DELETE FROM chat_history WHERE jid = ?').run(jid);
   }
 
+  function hapusUser(jid) {
+    const tx = db.transaction((targetJid) => {
+      db.prepare('DELETE FROM chat_history WHERE jid = ?').run(targetJid);
+      db.prepare('DELETE FROM team_hore WHERE supporter_jid = ?').run(targetJid);
+      db.prepare('DELETE FROM users WHERE jid = ?').run(targetJid);
+    });
+    tx(jid);
+  }
+
   function close() {
     db.close();
   }
@@ -452,6 +461,7 @@ function buatDb(lokasiDb) {
     tambahHistory,
     getHistory,
     resetHistory,
+    hapusUser,
   };
 }
 
