@@ -64,8 +64,14 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
           namaPengirim: paket.namaPengirim,
           sumber: paket.sumber,
         });
-        for (const pesan of balasan || []) {
-          if (pesan) await kirimPesan(jid, pesan);
+        const daftarPesan = (balasan || []).filter(Boolean);
+        for (let i = 0; i < daftarPesan.length; i++) {
+          if (i > 0) {
+            await setMengetik(jid, true);
+            const jedaKetik = Math.min(1300, Math.max(650, daftarPesan[i].length * 8));
+            await new Promise((r) => setTimeout(r, jedaKetik));
+          }
+          await kirimPesan(jid, daftarPesan[i]);
         }
       } catch (err) {
         console.error(`❌ Gagal memproses pesan dari ${jid}:`, err.message);

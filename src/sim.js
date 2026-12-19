@@ -20,7 +20,7 @@ async function main() {
   const llm = buatClientAi(config.ai);
   const media = buatMediaHandler(llm);
 
-  let currentUser = { jid: '6281110001@s.whatsapp.net', nama: 'Budi' };
+  let currentUser = { jid: '6281110001@s.whatsapp.net', nama: null };
 
   const agent = buatAgent({
     store,
@@ -48,7 +48,8 @@ async function main() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
   const promptUser = () => {
-    rl.question(`[${currentUser.nama}] > `, async (input) => {
+    const label = currentUser.nama || 'User';
+    rl.question(`[${label}] > `, async (input) => {
       const teks = input.trim();
       if (!teks) return promptUser();
 
@@ -60,9 +61,14 @@ async function main() {
 
       if (teks.startsWith('/as ')) {
         const namaBaru = teks.slice(4).trim();
-        const slug = namaBaru.toLowerCase().replace(/[^a-z0-9]/g, '') || 'user';
-        currentUser = { jid: `sim_${slug}@s.whatsapp.net`, nama: namaBaru };
-        console.log(`👤 Beralih ke user: ${currentUser.nama} (${currentUser.jid})\n`);
+        if (namaBaru === '-' || namaBaru.toLowerCase() === 'anon') {
+          currentUser = { jid: `sim_anon_${Date.now()}@s.whatsapp.net`, nama: null };
+          console.log(`👤 Beralih ke user tanpa nama (${currentUser.jid})\n`);
+        } else {
+          const slug = namaBaru.toLowerCase().replace(/[^a-z0-9]/g, '') || 'user';
+          currentUser = { jid: `sim_${slug}@s.whatsapp.net`, nama: namaBaru };
+          console.log(`👤 Beralih ke user: ${currentUser.nama} (${currentUser.jid})\n`);
+        }
         return promptUser();
       }
 
@@ -119,9 +125,11 @@ async function main() {
       readline.clearLine(process.stdout, 0);
       readline.cursorTo(process.stdout, 0);
 
-      for (const b of balasan) {
-        console.log(`\n🤖 [${config.botName}]\n${b}\n`);
+      for (let i = 0; i < balasan.length; i++) {
+        const tag = balasan.length > 1 ? ` [${i + 1}/${balasan.length}]` : '';
+        console.log(`\n💬 [${config.botName}${tag}]\n${balasan[i]}`);
       }
+      console.log('');
 
       promptUser();
     });
