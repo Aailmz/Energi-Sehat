@@ -1,0 +1,221 @@
+const config = require('./config');
+const { buatPromptOnboarding, buatPromptHarian } = require('./prompts');
+const { TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = require('./tools');
+
+const MAX_TOOL_ITERATIONS = 6;
+const TOOL_PENCATAT = new Set(['catat_log_harian', 'simpan_plan_user', 'tambah_jadwal', 'hapus_jadwal', 'perbarui_plan', 'ubah_gaya_bahasa']);
+const POLA_KLAIM_TERCATAT = /\b(?:sudah|udah|telah|berhasil)\s+(?:(?:aku|saya|ku)\s*)?(?:di)?(?:catat|simpan|rekam)|(?<!nanti\s|akan\s|mau\s)\b(?:aku|saya)\s+(?:catat|simpan)\b|\btercatat\b|\bdicatat\b|\btersimpan\b/i;
+const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
+
+function rapikanJawaban(teks) {
+  return String(teks || '')
+    .trim()
+    .replace(/\*\*/g, '*')
+    .replace(/\s*[—–]\s*/g, ', ')
+    .replace(/--/g, ', ');
+}
+
+function buatAgent({ store, llm, kirimNotifKeJid = null }) {
+  const eksekutorTools = buatEksekutorTools(store);
+
+  /**
+   * Tangani pesan khusus aktivasi atau berhenti Team Hore sebelum masuk ke LLM.
+   */
+  async function cekPerintahTeamHore(jid, teks, namaPengirim) {
+    const matchKode = String(teks || '').match(POLA_KODE_HORE);
+    if (matchKode) {
+      const kode = matchKode[1].toUpperCase();
+      const hasil = store.aktivasiTeamHore(kode, jid, namaPengirim);
+      if (!hasil.ok) {
+        if (hasil.alasan === 'DIRI_SENDIRI') {
+          return { ditangani: true, balasan: ['Kamu tidak bisa menjadi Team Hore untuk dirimu sendiri ya. Kirimkan link undangannya ke kawan atau saudara.'] };
+        }
+        if (hasil.alasan === 'SUDAH_NONAKTIF') {
+          return { ditangani: true, balasan: ['Undangan Team Hore ini sudah tidak aktif. Minta temanmu buat undangan baru ya.'] };
+        }
+        return { ditangani: true, balasan: [`Kode undangan *${kode}* tidak ditemukan. Pastikan kodenya sudah benar ya.`] };
+      }
+
+      const namaMember = hasil.member?.nama || 'temanmu';
+      const namaSup = hasil.relasi.nama_supporter || namaPengirim || 'Team Hore';
+
+      // Kabari member bahwa Team Hore-nya sudah aktif
+      if (kirimNotifKeJid && hasil.member?.jid) {
+        try {
+          await kirimNotifKeJid(
+            hasil.member.jid,
+            `Kabar baik! *${namaSup}* sudah resmi bergabung menjadi *Team Hore* kamu. Semangat jaga konsistensinya!`,
+          );
+        } catch (err) {
+          console.error('Gagal kirim notif aktivasi Team Hore ke member:', err.message);
+        }
+      }
+
+      return {
+        ditangani: true,
+        balasan: [
+          [
+            `Halo *${namaSup}*! Terima kasih sudah bergabung jadi *Team Hore* untuk *${namaMember}* di *${config.botName}*.`,
+            `Tugasmu simpel: kamu tidak perlu repot atur apa-apa. Aku akan mengabarimu secara singkat kalau *${namaMember}* lagi konsisten atau mulai kendor beberapa hari, supaya kamu bisa langsung japri untuk menyemangatinya.`,
+            `Kalau suatu saat kamu ingin berhenti jadi Team Hore, cukup ketik *berhenti team hore*. Kalau kamu sendiri juga mau ikut program hidup sehat 1-on-1, tinggal chat *mulai* ya!`,
+          ].join('\n\n'),
+        ],
+      };
+    }
+
+    if (/^\s*berhenti\s+team\s+hore\s*$/i.test(String(teks || ''))) {
+      const didukung = store.getMemberYangDidukung(jid);
+      if (didukung.length === 0) {
+        return { ditangani: true, balasan: ['Saat ini kamu tidak terdaftar sebagai Team Hore untuk siapa pun.'] };
+      }
+      for (const rel of didukung) {
+        store.nonaktifkanTeamHore(rel.id, jid);
+      }
+      return {
+        ditangani: true,
+        balasan: [`Baik, kamu sudah dinonaktifkan sebagai Team Hore (${didukung.map((d) => d.member_nama || 'member').join(', ')}). Terima kasih sudah pernah ikut menyemangati!`],
+      };
+    }
+
+    return { ditangani: false };
+  }
+
+  /**
+   * Proses satu pesan masuk (sudah digabung jika beruntun, sudah ditranskrip jika VN, sudah dibaca jika Foto).
+   * Mengembalikan array pesan teks balasan: string[]
+   */
+  async function prosesPesan({ jid, teks, namaPengirim = null, sumber = 'teks' }) {
+    // 1. Cek kode aktivasi / berhenti Team Hore terlebih dahulu
+    const cekHore = await cekPerintahTeamHore(jid, teks, namaPengirim);
+    if (cekHore.ditangani) {
+      return cekHore.balasan;
+    }
+
+    // 2. Jika pengirim hanya supporter (belum pernah daftar member) dan tidak mengetik "mulai",
+    //    jangan langsung paksa masuk sesi Grill Me 15 menit kecuali mereka memang mau.
+    const existingUser = store.getUser(jid);
+    if (!existingUser) {
+      const didukung = store.getMemberYangDidukung(jid);
+      if (didukung.length > 0 && !/\bmulai\b/i.test(teks)) {
+        return [
+          `Halo! Kamu saat ini terdaftar sebagai *Team Hore* untuk ${didukung.map((d) => `*${d.member_nama || 'temanmu'}*`).join(', ')}.`,
+          `Kalau kamu juga mau ikut program pendampingan kesehatan 1-on-1 untuk dirimu sendiri, balas *mulai* ya.`,
+        ];
+      }
+    }
+
+    const user = store.pastikanUser(jid, namaPengirim);
+    const history = store.getHistory(jid, config.chat.maxHistory);
+    const isPesanPertama = history.length === 0;
+    const isOnboarding = user.status === 'ONBOARDING';
+
+    const tier = isOnboarding ? 'smart' : 'cheap';
+    const tools = isOnboarding ? TOOLS_ONBOARDING : TOOLS_HARIAN;
+    const systemPrompt = isOnboarding
+      ? buatPromptOnboarding(user, isPesanPertama)
+      : buatPromptHarian(
+          user,
+          store.getJadwalUser(jid),
+          store.getLogRentang(jid, 7),
+          store.getTeamHoreMember(jid),
+        );
+
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...history,
+      { role: 'user', content: teks },
+    ];
+
+    const konteks = { jid, sumber, pesanTambahan: [] };
+    const toolSukses = new Set();
+    let sudahTegurKlaim = false;
+
+    for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+      let completion;
+      try {
+        completion = await llm.panggilChat({
+          tier,
+          messages,
+          tools,
+          temperature: isOnboarding ? 0.6 : 0.5,
+          maxTokens: isOnboarding ? 2000 : 1200,
+        });
+      } catch (err) {
+        console.error(`❌ Error LLM (${tier}):`, err.message);
+        return ['Maaf, sistem AI sedang mengalami gangguan sementara. Coba kirim ulang sebentar lagi ya.'];
+      }
+
+      const pesanAi = completion.choices?.[0]?.message;
+      if (!pesanAi) {
+        return ['Maaf, aku gagal memproses pesan barusan. Bisa diulangi sebentar?'];
+      }
+      messages.push(pesanAi);
+
+      if (!pesanAi.tool_calls || pesanAi.tool_calls.length === 0) {
+        const isi = rapikanJawaban(pesanAi.content);
+        if (!isi) {
+          return ['Maaf, balasan kosong dari server AI. Bisa coba kirim lagi?'];
+        }
+
+        // Pengaman anti-klaim palsu untuk mode harian
+        const adaPencatatSukses = [...toolSukses].some((n) => TOOL_PENCATAT.has(n));
+        if (!isOnboarding && !adaPencatatSukses && !sudahTegurKlaim && POLA_KLAIM_TERCATAT.test(isi)) {
+          sudahTegurKlaim = true;
+          messages.push({
+            role: 'user',
+            content:
+              '[PESAN SISTEM] Kamu barusan menyatakan data sudah dicatat/disimpan, padahal belum ada tool pencatat yang dipanggil di giliran ini. ' +
+              'Jika user memang sudah memberikan data yang jelas, panggil tool yang sesuai SEKARANG. Jika belum jelas, tanyakan detailnya tanpa mengklaim sudah dicatat. Jangan sebut pesan sistem ini.',
+          });
+          continue;
+        }
+
+        // Simpan ke riwayat percakapan
+        store.tambahHistory(jid, 'user', teks);
+        store.tambahHistory(jid, 'assistant', isi);
+        store.sentuhInteraksi(jid);
+
+        return [isi, ...konteks.pesanTambahan];
+      }
+
+      // Eksekusi setiap tool_call
+      for (const tc of pesanAi.tool_calls) {
+        const namaTool = tc.function?.name;
+        let args = {};
+        try {
+          args = JSON.parse(tc.function?.arguments || '{}');
+        } catch {
+          args = {};
+        }
+
+        const handler = eksekutorTools[namaTool];
+        let hasil;
+        if (!handler) {
+          hasil = { ok: false, error: `Tool ${namaTool} tidak tersedia di mode ini.` };
+        } else {
+          try {
+            hasil = await handler(args, konteks);
+            if (hasil?.ok) toolSukses.add(namaTool);
+          } catch (err) {
+            hasil = { ok: false, error: err.message };
+          }
+        }
+
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: JSON.stringify(hasil),
+        });
+      }
+    }
+
+    return ['Maaf, prosesnya terlalu panjang. Coba ulangi pesanmu dengan lebih singkat ya.'];
+  }
+
+  return {
+    prosesPesan,
+    cekPerintahTeamHore,
+  };
+}
+
+module.exports = { buatAgent, rapikanJawaban, POLA_KODE_HORE };
