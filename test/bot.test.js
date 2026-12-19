@@ -21,6 +21,21 @@ test('waktu: normalisasiJam, cocokHari, dan selisihHariISO', () => {
   assert.equal(selisihHariISO('2026-12-10', '2026-12-13'), 3);
 });
 
+test('agent: sapaan pertama singkat langsung kirim sambutan lengkap Energi Sehat + 10-15 menit + VN', async () => {
+  const store = buatDb(':memory:');
+  const agent = buatAgent({
+    store,
+    llm: { panggilChat: async () => { throw new Error('tidak perlu panggil LLM untuk sapaan singkat pertama'); } },
+  });
+
+  const balasan = await agent.prosesPesan({ jid: '6280001@s.whatsapp.net', teks: 'p', namaPengirim: 'Budi' });
+  assert.match(balasan[0], /Energi Sehat/i);
+  assert.match(balasan[0], /10–15 menit/i);
+  assert.match(balasan[0], /Voice Note/i);
+  assert.equal(store.getHistory('6280001@s.whatsapp.net').length, 2);
+  store.close();
+});
+
 test('agent: onboarding pakai model smart, kunci plan, lalu harian pakai model cheap', async () => {
   const store = buatDb(':memory:');
   const tierDipakai = [];
@@ -48,7 +63,16 @@ test('agent: onboarding pakai model smart, kunci plan, lalu harian pakai model c
                       arguments: JSON.stringify({
                         nama: 'Andi',
                         gaya_bahasa: 'Bahasa Jawa santai',
+                        kondisi_fisik_dan_cedera: 'Tidak ada cedera lutut atau keluhan medis khusus',
                         ringkasan_plan: 'Jalan pagi 20 menit dan jaga makan malam sebelum jam 19.00',
+                        detail_latihan: {
+                          jenis: 'Jalan kaki santai',
+                          takaran: '20 menit (~1,5 km)',
+                          teknik_dan_pemanasan: 'Pemanasan engkel & lutut 2 menit, ritme talk test',
+                          plan_b: 'Peregangan 5 menit di rumah jika hujan',
+                        },
+                        kebiasaan_pendukung: ['Minum 1 gelas air putih setelah jalan'],
+                        catatan_keamanan: 'Hentikan jika lutut atau dada terasa nyeri',
                         target_utama: ['Turun BB 5 kg'],
                         metrik_pantauan: ['olahraga', 'makanan'],
                         daftar_jadwal: [
@@ -120,6 +144,37 @@ test('agent: onboarding pakai model smart, kunci plan, lalu harian pakai model c
   assert.equal(tierDipakai[2], 'cheap');
   assert.equal(store.getLogRentang(jid, 7).length, 1);
 
+  store.close();
+});
+
+test('tools: safety gate menolak simpan_plan_user jika kondisi fisik/cedera belum digali', async () => {
+  const store = buatDb(':memory:');
+  const { buatEksekutorTools } = require('../src/tools');
+  const tools = buatEksekutorTools(store);
+  const jid = '628777@s.whatsapp.net';
+
+  const ditolak = await tools.simpan_plan_user(
+    {
+      ringkasan_plan: 'Jalan pagi 15 menit',
+      daftar_jadwal: [{ nama_rutinitas: 'Jalan pagi', hari_pola: 'setiap_hari', jam_wib: '07:00' }],
+    },
+    { jid },
+  );
+  assert.equal(ditolak.ok, false);
+  assert.match(ditolak.error, /BELUM_SCREENING_FISIK/);
+  assert.equal(store.getUser(jid).status, 'ONBOARDING');
+
+  // Setelah screening fisik disimpan -> boleh simpan plan
+  await tools.simpan_profil_sementara({ kondisi_fisik_dan_cedera: 'Lutut kanan kadang ngilu kalau lari' }, { jid });
+  const diterima = await tools.simpan_plan_user(
+    {
+      ringkasan_plan: 'Latihan duduk upper-body 10 menit',
+      daftar_jadwal: [{ nama_rutinitas: 'Latihan ringan', hari_pola: 'setiap_hari', jam_wib: '07:00' }],
+    },
+    { jid },
+  );
+  assert.equal(diterima.ok, true);
+  assert.equal(store.getUser(jid).status, 'AKTIF');
   store.close();
 });
 
