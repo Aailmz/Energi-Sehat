@@ -83,6 +83,36 @@ test('db: pastikanUser selalu mengisi GAYA_BAHASA_DEFAULT terbaru secara eksplis
   store.close();
 });
 
+test('tools: progressive profiling menyimpan umur, jenis_kelamin, dan detail bertahap tanpa menimpa data lama', async () => {
+  const store = buatDb(':memory:');
+  const { buatEksekutorTools, TOOLS_HARIAN } = require('../src/tools');
+  const tools = buatEksekutorTools(store);
+  const jid = '628889@s.whatsapp.net';
+
+  assert.ok(TOOLS_HARIAN.some((t) => t.function.name === 'perbarui_profil_user'));
+
+  await tools.simpan_profil_sementara(
+    { nama: 'Hadi', umur: 38, jenis_kelamin: 'L', kesibukan: 'Kerja kantoran' },
+    { jid },
+  );
+
+  // Di interaksi harian selanjutnya, bot melengkapi domisili, status_keluarga, dan etnis secara diam-diam
+  await tools.perbarui_profil_user(
+    { domisili: 'Depok', pekerjaan_dan_lokasi_kerja: 'Kantor di Jakarta Selatan', status_keluarga: 'menikah, 2 anak', etnis_atau_budaya: 'Jawa' },
+    { jid },
+  );
+
+  const u = store.getUser(jid);
+  assert.equal(u.nama, 'Hadi');
+  assert.equal(u.profil.umur, 38);
+  assert.equal(u.profil.jenis_kelamin, 'L');
+  assert.equal(u.profil.kesibukan, 'Kerja kantoran');
+  assert.equal(u.profil.domisili, 'Depok');
+  assert.equal(u.profil.status_keluarga, 'menikah, 2 anak');
+  assert.equal(u.profil.etnis_atau_budaya, 'Jawa');
+  store.close();
+});
+
 test('agent: onboarding pakai model smart, kunci plan, lalu harian pakai model cheap', async () => {
   const store = buatDb(':memory:');
   const tierDipakai = [];
