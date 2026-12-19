@@ -1,0 +1,458 @@
+const Database = require('better-sqlite3');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam } = require('./waktu');
+
+const VERSI_SKEMA = 1;
+
+function parseJsonAman(str, fallback = null) {
+  if (!str) return fallback;
+  try {
+    return JSON.parse(str);
+  } catch {
+    return fallback;
+  }
+}
+
+function buatKodeUndangan(nama) {
+  const bersih = String(nama || 'USER')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6) || 'USER';
+  const acak = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `HORE-${bersih}-${acak}`;
+}
+
+function buatDb(lokasiDb) {
+  if (lokasiDb !== ':memory:') {
+    fs.mkdirSync(path.dirname(lokasiDb), { recursive: true });
+  }
+
+  const db = new Database(lokasiDb);
+  db.pragma('busy_timeout = 5000');
+  db.pragma('foreign_keys = ON');
+
+  const versiLama = db.pragma('user_version', { simple: true });
+  if (lokasiDb !== ':memory:' && versiLama > 0 && versiLama < VERSI_SKEMA) {
+    try {
+      const folderBackup = path.join(path.dirname(lokasiDb), 'backups');
+      fs.mkdirSync(folderBackup, { recursive: true });
+      const tujuan = path.join(folderBackup, `sebelum-migrasi-v${VERSI_SKEMA}-${Date.now()}.db`);
+      db.exec(`VACUUM INTO '${tujuan.replace(/'/g, "''")}'`);
+    } catch (err) {
+      console.error('Gagal mencadangkan DB sebelum migrasi:', err.message);
+    }
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      jid TEXT PRIMARY KEY,
+      nama TEXT,
+      status TEXT NOT NULL DEFAULT 'ONBOARDING',
+      gaya_bahasa TEXT NOT NULL DEFAULT 'Formal dan tegas (firm) seperti seorang personal trainer yang suportif.',
+      profil_json TEXT DEFAULT '{}',
+      plan_json TEXT DEFAULT '{}',
+      dibuat_pada TEXT NOT NULL,
+      diperbarui_pada TEXT NOT NULL,
+      terakhir_interaksi TEXT,
+      terakhir_rekap_mingguan TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS jadwal_user (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_jid TEXT NOT NULL,
+      nama_rutinitas TEXT NOT NULL,
+      hari_pola TEXT NOT NULL DEFAULT 'setiap_hari',
+      jam_wib TEXT NOT NULL,
+      tipe TEXT NOT NULL DEFAULT 'PENGINGAT',
+      konteks TEXT DEFAULT '',
+      aktif INTEGER NOT NULL DEFAULT 1,
+      terakhir_terkirim TEXT,
+      FOREIGN KEY (user_jid) REFERENCES users(jid) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_jadwal_aktif_jam ON jadwal_user(aktif, jam_wib);
+    CREATE INDEX IF NOT EXISTS idx_jadwal_user ON jadwal_user(user_jid);
+
+    CREATE TABLE IF NOT EXISTS log_harian (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_jid TEXT NOT NULL,
+      tanggal TEXT NOT NULL,
+      kategori TEXT NOT NULL,
+      ringkasan TEXT NOT NULL,
+      data_json TEXT DEFAULT '{}',
+      sumber TEXT NOT NULL DEFAULT 'teks',
+      dibuat_pada TEXT NOT NULL,
+      FOREIGN KEY (user_jid) REFERENCES users(jid) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_log_user_tanggal ON log_harian(user_jid, tanggal);
+
+    CREATE TABLE IF NOT EXISTS team_hore (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kode_undangan TEXT NOT NULL UNIQUE,
+      member_jid TEXT NOT NULL,
+      supporter_jid TEXT,
+      nama_supporter TEXT,
+      hubungan TEXT,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      batas_hari_kendor INTEGER NOT NULL DEFAULT 3,
+      terakhir_alert_kendor TEXT,
+      terakhir_update_mingguan TEXT,
+      dibuat_pada TEXT NOT NULL,
+      FOREIGN KEY (member_jid) REFERENCES users(jid) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_hore_member ON team_hore(member_jid, status);
+    CREATE INDEX IF NOT EXISTS idx_hore_supporter ON team_hore(supporter_jid, status);
+
+    CREATE TABLE IF NOT EXISTS chat_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      jid TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      dibuat_pada TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_history_jid ON chat_history(jid, id);
+  `);
+
+  if (versiLama < VERSI_SKEMA) {
+    db.pragma(`user_version = ${VERSI_SKEMA}`);
+  }
+
+  // ========== USERS ==========
+
+  function formatUser(row) {
+    if (!row) return null;
+    return {
+      ...row,
+      profil: parseJsonAman(row.profil_json, {}),
+      plan: parseJsonAman(row.plan_json, {}),
+    };
+  }
+
+  function getUser(jid) {
+    const row = db.prepare('SELECT * FROM users WHERE jid = ?').get(jid);
+    return formatUser(row);
+  }
+
+  function pastikanUser(jid, namaDefault = null) {
+    const ada = getUser(jid);
+    if (ada) return ada;
+    const sekarang = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO users (jid, nama, status, dibuat_pada, diperbarui_pada, terakhir_interaksi)
+      VALUES (?, ?, 'ONBOARDING', ?, ?, ?)
+    `).run(jid, namaDefault, sekarang, sekarang, tanggalHariIniISO());
+    return getUser(jid);
+  }
+
+  function updateUser(jid, fields) {
+    const user = pastikanUser(jid);
+    const sekarang = new Date().toISOString();
+    const nama = fields.nama !== undefined ? fields.nama : user.nama;
+    const status = fields.status !== undefined ? fields.status : user.status;
+    const gayaBahasa = fields.gaya_bahasa !== undefined ? fields.gaya_bahasa : user.gaya_bahasa;
+    const profilJson =
+      fields.profil !== undefined
+        ? JSON.stringify({ ...user.profil, ...fields.profil })
+        : user.profil_json;
+    const planJson =
+      fields.plan !== undefined
+        ? JSON.stringify(fields.plan)
+        : user.plan_json;
+    const terakhirInteraksi =
+      fields.terakhir_interaksi !== undefined ? fields.terakhir_interaksi : user.terakhir_interaksi;
+    const terakhirRekap =
+      fields.terakhir_rekap_mingguan !== undefined
+        ? fields.terakhir_rekap_mingguan
+        : user.terakhir_rekap_mingguan;
+
+    db.prepare(`
+      UPDATE users
+      SET nama = ?, status = ?, gaya_bahasa = ?, profil_json = ?, plan_json = ?,
+          diperbarui_pada = ?, terakhir_interaksi = ?, terakhir_rekap_mingguan = ?
+      WHERE jid = ?
+    `).run(nama, status, gayaBahasa, profilJson, planJson, sekarang, terakhirInteraksi, terakhirRekap, jid);
+    return getUser(jid);
+  }
+
+  function sentuhInteraksi(jid, tanggal = tanggalHariIniISO()) {
+    db.prepare('UPDATE users SET terakhir_interaksi = ? WHERE jid = ?').run(tanggal, jid);
+  }
+
+  function listUserAktif() {
+    return db.prepare("SELECT * FROM users WHERE status = 'AKTIF'").all().map(formatUser);
+  }
+
+  // ========== JADWAL USER ==========
+
+  function getJadwalUser(userJid, hanyaAktif = true) {
+    const sql = hanyaAktif
+      ? 'SELECT * FROM jadwal_user WHERE user_jid = ? AND aktif = 1 ORDER BY jam_wib ASC, id ASC'
+      : 'SELECT * FROM jadwal_user WHERE user_jid = ? ORDER BY jam_wib ASC, id ASC';
+    return db.prepare(sql).all(userJid);
+  }
+
+  function gantiSemuaJadwalUser(userJid, daftarJadwal) {
+    const tx = db.transaction((items) => {
+      db.prepare('DELETE FROM jadwal_user WHERE user_jid = ?').run(userJid);
+      const insert = db.prepare(`
+        INSERT INTO jadwal_user (user_jid, nama_rutinitas, hari_pola, jam_wib, tipe, konteks, aktif)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
+      `);
+      for (const item of items) {
+        const jam = normalisasiJam(item.jam_wib || item.jam);
+        if (!jam) continue;
+        insert.run(
+          userJid,
+          String(item.nama_rutinitas || item.nama || 'Rutinitas Sehat').trim(),
+          String(item.hari_pola || item.hari || 'setiap_hari').toLowerCase().trim(),
+          jam,
+          String(item.tipe || 'PENGINGAT').toUpperCase() === 'CHECKIN' ? 'CHECKIN' : 'PENGINGAT',
+          String(item.konteks || '').trim(),
+        );
+      }
+    });
+    tx(daftarJadwal || []);
+    return getJadwalUser(userJid);
+  }
+
+  function tambahJadwalUser(userJid, item) {
+    const jam = normalisasiJam(item.jam_wib || item.jam);
+    if (!jam) throw new Error(`Format jam tidak valid: ${item.jam_wib || item.jam}`);
+    const info = db.prepare(`
+      INSERT INTO jadwal_user (user_jid, nama_rutinitas, hari_pola, jam_wib, tipe, konteks, aktif)
+      VALUES (?, ?, ?, ?, ?, ?, 1)
+    `).run(
+      userJid,
+      String(item.nama_rutinitas || item.nama || 'Rutinitas Sehat').trim(),
+      String(item.hari_pola || item.hari || 'setiap_hari').toLowerCase().trim(),
+      jam,
+      String(item.tipe || 'PENGINGAT').toUpperCase() === 'CHECKIN' ? 'CHECKIN' : 'PENGINGAT',
+      String(item.konteks || '').trim(),
+    );
+    return db.prepare('SELECT * FROM jadwal_user WHERE id = ?').get(info.lastInsertRowid);
+  }
+
+  function hapusJadwalUser(userJid, jadwalId) {
+    const info = db.prepare('DELETE FROM jadwal_user WHERE id = ? AND user_jid = ?').run(jadwalId, userJid);
+    return info.changes > 0;
+  }
+
+  function getJadwalJatuhTempo(jamWib, tanggalHariIni) {
+    return db.prepare(`
+      SELECT j.*, u.nama AS user_nama, u.gaya_bahasa, u.status AS user_status
+      FROM jadwal_user j
+      JOIN users u ON u.jid = j.user_jid
+      WHERE j.aktif = 1
+        AND u.status = 'AKTIF'
+        AND j.jam_wib = ?
+        AND (j.terakhir_terkirim IS NULL OR j.terakhir_terkirim != ?)
+    `).all(jamWib, tanggalHariIni);
+  }
+
+  function tandaiJadwalTerkirim(jadwalId, tanggalHariIni) {
+    db.prepare('UPDATE jadwal_user SET terakhir_terkirim = ? WHERE id = ?').run(tanggalHariIni, jadwalId);
+  }
+
+  // ========== LOG HARIAN ==========
+
+  function catatLogHarian(userJid, { tanggal, kategori, ringkasan, data, sumber }) {
+    const tgl = tanggal || tanggalHariIniISO();
+    const sekarang = new Date().toISOString();
+    const info = db.prepare(`
+      INSERT INTO log_harian (user_jid, tanggal, kategori, ringkasan, data_json, sumber, dibuat_pada)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      userJid,
+      tgl,
+      String(kategori || 'checkin').toLowerCase().trim(),
+      String(ringkasan || '').trim(),
+      JSON.stringify(data || {}),
+      String(sumber || 'teks').toLowerCase().trim(),
+      sekarang,
+    );
+    sentuhInteraksi(userJid, tgl);
+    return getLogById(info.lastInsertRowid);
+  }
+
+  function getLogById(id) {
+    const row = db.prepare('SELECT * FROM log_harian WHERE id = ?').get(id);
+    if (!row) return null;
+    return { ...row, data: parseJsonAman(row.data_json, {}) };
+  }
+
+  function getLogRentang(userJid, jumlahHari = 7, sampaiTanggal = tanggalHariIniISO()) {
+    const dariTanggal = tanggalMundurISO(Math.max(0, jumlahHari - 1), new Date(`${sampaiTanggal}T12:00:00+07:00`));
+    const rows = db.prepare(`
+      SELECT * FROM log_harian
+      WHERE user_jid = ? AND tanggal >= ? AND tanggal <= ?
+      ORDER BY tanggal DESC, id DESC
+    `).all(userJid, dariTanggal, sampaiTanggal);
+    return rows.map((r) => ({ ...r, data: parseJsonAman(r.data_json, {}) }));
+  }
+
+  function getTanggalLogTerakhir(userJid) {
+    const row = db.prepare('SELECT MAX(tanggal) AS tgl FROM log_harian WHERE user_jid = ?').get(userJid);
+    return row?.tgl || null;
+  }
+
+  function hitungRingkasanKonsistensi(userJid, jumlahHari = 7, sampaiTanggal = tanggalHariIniISO()) {
+    const logs = getLogRentang(userJid, jumlahHari, sampaiTanggal);
+    const hariAktif = new Set(logs.map((l) => l.tanggal));
+    const perKategori = {};
+    for (const l of logs) {
+      perKategori[l.kategori] = (perKategori[l.kategori] || 0) + 1;
+    }
+    return {
+      jumlahHari,
+      hariTercatat: hariAktif.size,
+      totalLog: logs.length,
+      perKategori,
+      tanggalTerakhir: getTanggalLogTerakhir(userJid),
+    };
+  }
+
+  // ========== TEAM HORE ==========
+
+  function buatUndanganTeamHore(memberJid, { namaSupporter = null, hubungan = null, batasHariKendor = 3 } = {}) {
+    const user = pastikanUser(memberJid);
+    let kode = buatKodeUndangan(user.nama);
+    while (db.prepare('SELECT 1 FROM team_hore WHERE kode_undangan = ?').get(kode)) {
+      kode = buatKodeUndangan(user.nama);
+    }
+    const sekarang = new Date().toISOString();
+    const info = db.prepare(`
+      INSERT INTO team_hore (kode_undangan, member_jid, nama_supporter, hubungan, status, batas_hari_kendor, dibuat_pada)
+      VALUES (?, ?, ?, ?, 'PENDING', ?, ?)
+    `).run(kode, memberJid, namaSupporter, hubungan, batasHariKendor, sekarang);
+    return db.prepare('SELECT * FROM team_hore WHERE id = ?').get(info.lastInsertRowid);
+  }
+
+  function aktivasiTeamHore(kodeUndangan, supporterJid, namaSupporter = null) {
+    const kode = String(kodeUndangan || '').trim().toUpperCase();
+    const row = db.prepare('SELECT * FROM team_hore WHERE kode_undangan = ?').get(kode);
+    if (!row) return { ok: false, alasan: 'KODE_TIDAK_DITEMUKAN' };
+    if (row.member_jid === supporterJid) return { ok: false, alasan: 'DIRI_SENDIRI' };
+    if (row.status === 'NONAKTIF') return { ok: false, alasan: 'SUDAH_NONAKTIF' };
+
+    const namaFinal = namaSupporter || row.nama_supporter || 'Team Hore';
+    db.prepare(`
+      UPDATE team_hore
+      SET supporter_jid = ?, nama_supporter = ?, status = 'AKTIF'
+      WHERE id = ?
+    `).run(supporterJid, namaFinal, row.id);
+
+    const updated = db.prepare('SELECT * FROM team_hore WHERE id = ?').get(row.id);
+    const member = getUser(row.member_jid);
+    return { ok: true, relasi: updated, member };
+  }
+
+  function getTeamHoreMember(memberJid) {
+    return db.prepare(`
+      SELECT * FROM team_hore
+      WHERE member_jid = ? AND status != 'NONAKTIF'
+      ORDER BY id DESC
+    `).all(memberJid);
+  }
+
+  function getMemberYangDidukung(supporterJid) {
+    return db.prepare(`
+      SELECT th.*, u.nama AS member_nama, u.status AS member_status
+      FROM team_hore th
+      JOIN users u ON u.jid = th.member_jid
+      WHERE th.supporter_jid = ? AND th.status = 'AKTIF'
+    `).all(supporterJid);
+  }
+
+  function nonaktifkanTeamHore(id, requesterJid) {
+    const info = db.prepare(`
+      UPDATE team_hore
+      SET status = 'NONAKTIF'
+      WHERE id = ? AND (member_jid = ? OR supporter_jid = ?)
+    `).run(id, requesterJid, requesterJid);
+    return info.changes > 0;
+  }
+
+  function listRelasiTeamHoreAktif() {
+    return db.prepare(`
+      SELECT th.*, u.nama AS member_nama, u.status AS member_status, u.dibuat_pada AS member_dibuat_pada
+      FROM team_hore th
+      JOIN users u ON u.jid = th.member_jid
+      WHERE th.status = 'AKTIF' AND u.status = 'AKTIF' AND th.supporter_jid IS NOT NULL
+    `).all();
+  }
+
+  function tandaiAlertKendorTerkirim(teamHoreId, tanggal = tanggalHariIniISO()) {
+    db.prepare('UPDATE team_hore SET terakhir_alert_kendor = ? WHERE id = ?').run(tanggal, teamHoreId);
+  }
+
+  function tandaiUpdateMingguanHoreTerkirim(teamHoreId, tanggal = tanggalHariIniISO()) {
+    db.prepare('UPDATE team_hore SET terakhir_update_mingguan = ? WHERE id = ?').run(tanggal, teamHoreId);
+  }
+
+  // ========== CHAT HISTORY ==========
+
+  function tambahHistory(jid, role, content) {
+    if (!content) return;
+    db.prepare(`
+      INSERT INTO chat_history (jid, role, content, dibuat_pada)
+      VALUES (?, ?, ?, ?)
+    `).run(jid, role, String(content), new Date().toISOString());
+  }
+
+  function getHistory(jid, limit = 20) {
+    const rows = db.prepare(`
+      SELECT role, content FROM chat_history
+      WHERE jid = ?
+      ORDER BY id DESC
+      LIMIT ?
+    `).all(jid, limit);
+    return rows.reverse();
+  }
+
+  function resetHistory(jid) {
+    db.prepare('DELETE FROM chat_history WHERE jid = ?').run(jid);
+  }
+
+  function close() {
+    db.close();
+  }
+
+  return {
+    db,
+    close,
+    getUser,
+    pastikanUser,
+    updateUser,
+    sentuhInteraksi,
+    listUserAktif,
+    getJadwalUser,
+    gantiSemuaJadwalUser,
+    tambahJadwalUser,
+    hapusJadwalUser,
+    getJadwalJatuhTempo,
+    tandaiJadwalTerkirim,
+    catatLogHarian,
+    getLogById,
+    getLogRentang,
+    getTanggalLogTerakhir,
+    hitungRingkasanKonsistensi,
+    buatUndanganTeamHore,
+    aktivasiTeamHore,
+    getTeamHoreMember,
+    getMemberYangDidukung,
+    nonaktifkanTeamHore,
+    listRelasiTeamHoreAktif,
+    tandaiAlertKendorTerkirim,
+    tandaiUpdateMingguanHoreTerkirim,
+    tambahHistory,
+    getHistory,
+    resetHistory,
+  };
+}
+
+module.exports = { buatDb, buatKodeUndangan };

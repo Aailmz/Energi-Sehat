@@ -1,0 +1,42 @@
+require('dotenv').config();
+const path = require('path');
+
+function parseList(val) {
+  return String(val || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+const config = {
+  botName: (process.env.BOT_NAME || 'Energi Sehat').trim(),
+  botPhoneNumber: String(process.env.BOT_PHONE_NUMBER || '').replace(/\D/g, ''),
+
+  ai: {
+    apiKey: process.env.AI_API_KEY || '',
+    baseURL: process.env.AI_BASE_URL || 'https://ai.sumopod.com/v1',
+    modelSmart: process.env.AI_MODEL_SMART || process.env.AI_MODEL || 'deepseek-reasoner',
+    modelCheap: process.env.AI_MODEL_CHEAP || process.env.AI_MODEL || 'deepseek-chat',
+    modelMedia: process.env.AI_MODEL_MEDIA || 'gemini-2.5-flash',
+  },
+
+  chat: {
+    jedaBalasMs: Math.max(0, Number(process.env.JEDA_BALAS_DETIK ?? 3)) * 1000,
+    maxFileBytes: Math.max(1, Number(process.env.MAX_FILE_MB || 10)) * 1024 * 1024,
+    maxHistory: 24,
+  },
+
+  teamHore: {
+    batasHariKendor: Math.max(1, Number(process.env.BATAS_HARI_KENDOR || 3)),
+    cooldownAlertHari: Math.max(1, Number(process.env.COOLDOWN_ALERT_HARI || 4)),
+    jamCekKendorWib: process.env.JAM_CEK_KENDOR_WIB || '20:30',
+    jamRekapMingguanWib: process.env.JAM_REKAP_MINGGUAN_WIB || '19:30',
+  },
+
+  whitelistJids: parseList(process.env.WHITELIST_JIDS),
+  dbPath: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'energi-sehat.db'),
+  dirData: path.join(__dirname, '..', 'data'),
+  dirAuth: path.join(__dirname, '..', 'auth_session'),
+};
+
+module.exports = config;
