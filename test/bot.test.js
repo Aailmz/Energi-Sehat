@@ -139,6 +139,7 @@ test('agent: onboarding pakai model smart, kunci plan, lalu harian pakai model c
                       name: 'simpan_plan_user',
                       arguments: JSON.stringify({
                         nama: 'Andi',
+                        jenis_kelamin: 'L',
                         gaya_bahasa: 'Bahasa Jawa santai',
                         kondisi_fisik_dan_cedera: 'Tidak ada cedera lutut atau keluhan medis khusus',
                         ringkasan_plan: 'Jalan pagi 20 menit dan jaga makan malam sebelum jam 19.00',
@@ -224,24 +225,38 @@ test('agent: onboarding pakai model smart, kunci plan, lalu harian pakai model c
   store.close();
 });
 
-test('tools: safety gate menolak simpan_plan_user jika kondisi fisik/cedera belum digali', async () => {
+test('tools: safety gate menolak simpan_plan_user jika jenis_kelamin atau kondisi fisik/cedera belum digali', async () => {
   const store = buatDb(':memory:');
   const { buatEksekutorTools } = require('../src/tools');
   const tools = buatEksekutorTools(store);
   const jid = '628777@s.whatsapp.net';
 
-  const ditolak = await tools.simpan_plan_user(
+  // 1. Belum ada jenis_kelamin -> ditolak
+  const ditolakGender = await tools.simpan_plan_user(
+    {
+      ringkasan_plan: 'Jalan pagi 15 menit',
+      kondisi_fisik_dan_cedera: 'Aman',
+      daftar_jadwal: [{ nama_rutinitas: 'Jalan pagi', hari_pola: 'setiap_hari', jam_wib: '07:00' }],
+    },
+    { jid },
+  );
+  assert.equal(ditolakGender.ok, false);
+  assert.match(ditolakGender.error, /BELUM_JENIS_KELAMIN/);
+
+  // 2. Jenis kelamin ada, tapi belum ada kondisi fisik -> ditolak
+  await tools.simpan_profil_sementara({ jenis_kelamin: 'L' }, { jid });
+  const ditolakFisik = await tools.simpan_plan_user(
     {
       ringkasan_plan: 'Jalan pagi 15 menit',
       daftar_jadwal: [{ nama_rutinitas: 'Jalan pagi', hari_pola: 'setiap_hari', jam_wib: '07:00' }],
     },
     { jid },
   );
-  assert.equal(ditolak.ok, false);
-  assert.match(ditolak.error, /BELUM_SCREENING_FISIK/);
+  assert.equal(ditolakFisik.ok, false);
+  assert.match(ditolakFisik.error, /BELUM_SCREENING_FISIK/);
   assert.equal(store.getUser(jid).status, 'ONBOARDING');
 
-  // Setelah screening fisik disimpan -> boleh simpan plan
+  // 3. Setelah keduanya disimpan -> boleh simpan plan
   await tools.simpan_profil_sementara({ kondisi_fisik_dan_cedera: 'Lutut kanan kadang ngilu kalau lari' }, { jid });
   const diterima = await tools.simpan_plan_user(
     {
@@ -252,6 +267,7 @@ test('tools: safety gate menolak simpan_plan_user jika kondisi fisik/cedera belu
   );
   assert.equal(diterima.ok, true);
   assert.equal(store.getUser(jid).status, 'AKTIF');
+  assert.equal(store.getUser(jid).profil.jenis_kelamin, 'L');
   store.close();
 });
 
@@ -310,7 +326,7 @@ test('agent: pengaman anti-klaim palsu onboarding menegur AI jika belum panggil 
   store.updateUser(jid, {
     nama: 'Budi',
     status: 'ONBOARDING',
-    profil: { kondisi_fisik_dan_cedera: 'Tidak ada cedera khusus' },
+    profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'Tidak ada cedera khusus' },
   });
 
   let panggilan = 0;
