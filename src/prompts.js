@@ -61,7 +61,6 @@ function barisIdentitas(user) {
 function daftarBelumDigali(user) {
   const p = user.profil || {};
   const belum = [];
-  if (!user.nama || !p.panggilan) belum.push('nama panggilan dan sapaannya (Mas/Mbak/Kak/Pak/Bu)');
   if (!p.jenis_kelamin) {
     belum.push('jenis kelamin WAJIB (biasanya ketahuan dari sapaan: Mas/Pak = "L", Mbak/Bu = "P"; kalau user dipanggil "Kak" atau nama saja, tanyakan santai di momen yang pas)');
   }
@@ -177,8 +176,9 @@ function langkahGrillMe(user, isPesanPertama) {
   }
   if (!user.nama) {
     return (
-      'LANGKAH SEKARANG: Kamu baru menanyakan panggilan. Kalau user sudah menjawab, sapa dia dengan panggilan itu, simpan `nama`, `panggilan`, dan `jenis_kelamin` kalau jelas dari sapaannya. ' +
-      'Kalau user tidak mau menyebut nama, pakai sapaan netral "Kak". Lalu tanyakan santai apa yang lagi pengen dibenahi soal badan atau kesehatannya, misal berat badan, tidur, rokok, gampang capek, atau belum kepikiran apa-apa.'
+      'LANGKAH SEKARANG: Panggilan SUDAH kamu tanyakan di sapaan pembuka, jadi JANGAN tanyakan lagi dalam bentuk apa pun (termasuk "enaknya dipanggil Mas X atau X aja?"). ' +
+      'Pakai jawaban user apa adanya: kalau dia menyebut sapaan (Mas/Mbak/Kak/Pak/Bu), pakai sapaan itu plus namanya. Kalau dia cuma menyebut nama, langsung sapa dengan Mas + nama kalau dia cowok, Mbak + nama kalau cewek, atau namanya saja kalau belum jelas. ' +
+      'Kalau user tidak mau menyebut nama, pakai sapaan netral "Kak". Tanggapi juga cerita lain di pesannya (kerjaan, kondisi, dsb.) supaya dia merasa didengar, lalu tanyakan santai SATU hal: apa yang lagi pengen dibenahi soal badan atau kesehatannya (kalau belum dia sebut), misal berat badan, tidur, rokok, gampang capek, atau belum kepikiran apa-apa.'
     );
   }
   const profilKosong = !p.kesibukan && !p.pola_makan_minum_tidur && !p.kondisi_fisik_dan_cedera && !(p.goals && p.goals.length);
@@ -216,7 +216,7 @@ function buatPromptGrillMe(user, isPesanPertama, opsi = {}) {
     'TAHAP SEKARANG: KENALAN & MEMAHAMI KESEHARIAN USER.',
     '- Dengarkan cerita user, tanggapi dengan hangat dan tulus seperti teman, lalu tanya 1 hal lanjutan.',
     barisPencatatanProfil(opsi, 'simpan_profil_sementara'),
-    '- Urutan alami: panggilan, lalu apa yang lagi dirasain atau pengen dibenahi, keseharian & kerjaan, tidur, makan, minum/kopi/rokok, umur, lalu kondisi fisik/cedera/riwayat penyakit (tanya halus, jangan di awal-awal).',
+    '- Urutan alami: panggilan (cukup ditanya SEKALI di sapaan pembuka, jangan diulang), lalu apa yang lagi dirasain atau pengen dibenahi, keseharian & kerjaan, tidur, makan, minum/kopi/rokok, umur, lalu kondisi fisik/cedera/riwayat penyakit (tanya halus, jangan di awal-awal).',
     '- Jangan menanyakan domisili, status keluarga, atau hal pribadi lain di tahap ini; simpan saja kalau user cerita sendiri.',
     '- Setelah 2 sampai 3 giliran, selipkan 1 tips kecil yang bisa langsung dicoba hari ini dan nyambung dengan ceritanya, supaya user langsung merasa terbantu.',
     '- Kalau user kelihatan malas mengetik panjang, ingatkan santai bahwa dia boleh cerita lewat voice note.',
