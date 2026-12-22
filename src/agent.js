@@ -1,6 +1,7 @@
 const config = require('./config');
 const { buatPromptGrillMe, buatPromptRefleksi, buatPromptOnboarding, buatPromptHarian } = require('./prompts');
 const { TOOLS_GRILL_ME, TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = require('./tools');
+const { deteksiTandaBahaya, blokTandaBahaya } = require('./keselamatan');
 
 const MAX_TOOL_ITERATIONS = 6;
 const TOOL_PENCATAT = new Set(['catat_log_harian', 'simpan_plan_user', 'tambah_jadwal', 'hapus_jadwal', 'perbarui_plan', 'ubah_gaya_bahasa']);
@@ -96,12 +97,52 @@ function pecahBubble(teks, maksBubble = MAKS_BUBBLE) {
   return hasil;
 }
 
+const POLA_NAMA_BUKAN_ORANG = /\b(?:toko|shop|store|official|olshop|cv|pt|admin|cs|grosir|jual|laundry|catering|bengkel)\b/i;
+const POLA_SAPAAN_DEPAN = /^(?:mas|mbak|mba|pak|bapak|bu|ibu|kak|kakak|bang|abang|om|tante|teh|aa|kang|dek|adik|ayah|bunda|mama|papa|umi|abi)\s+/i;
+
+/**
+ * Bersihkan pushName WA ("~Mirza 🔥", "Mas Budi", "Toko Berkah") jadi calon nama panggilan, atau null.
+ */
+function bersihkanNamaWa(pushName) {
+  const s = String(pushName || '')
+    .normalize('NFKC')
+    .replace(/[^\p{L}\s'.-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s || POLA_NAMA_BUKAN_ORANG.test(s)) return null;
+  const tanpaSapaan = s.replace(POLA_SAPAAN_DEPAN, '');
+  const kata = tanpaSapaan.split(' ')[0].replace(/^[.'-]+|[.'-]+$/g, '');
+  if (kata.length < 2 || kata.length > 15) return null;
+  return kata.charAt(0).toUpperCase() + kata.slice(1).toLowerCase();
+}
+
+/**
+ * Sambutan pertama dari persona: kenalan, manfaat, privasi, lalu tanya panggilan (nama + Mas/Mbak/Pak/Bu).
+ * Nama persona hanya disebut di sini.
+ */
+function buatSambutanPertama(user) {
+  const namaWa = user.profil?.nama_wa;
+  const tanyaPanggilan = namaWa
+    ? `Biar enak ngobrolnya, aku panggil kamu siapa nih? Mas ${namaWa}, Mbak ${namaWa}, Pak, Bu, atau ada panggilan lain?`
+    : 'Biar enak ngobrolnya, aku panggil kamu siapa nih? Sekalian sebut mau dipanggil Mas, Mbak, Kak, Pak, atau Bu ya.';
+  return [
+    `Halo! Aku *${config.personaName}* dari *${config.botName}* 👋`,
+    'Aku bakal nemenin kamu bangun kebiasaan sehat yang pas sama keseharianmu: nyusun rencana bareng, ngingetin di jam yang kamu mau, dan nyatet progresmu. Cukup lewat chat, *voice note*, atau foto makanan.\n\nCeritamu cuma dipakai buat pendampingan ini dan bisa kamu hapus kapan aja.',
+    tanyaPanggilan,
+  ];
+}
+
 function rapikanJawaban(teks) {
   return String(teks || '')
     .trim()
     .replace(/\*\*/g, '*')
     // Judul markdown (#) tidak dirender WhatsApp
     .replace(/^#{1,6}\s+/gm, '')
+    // Anti-halusinasi URL: link markdown jadi teks biasa, URL karangan dibuang
+    .replace(/\[([^\]\n]{1,200})\]\((?:https?:\/\/|www\.)[^)\s]*\)/g, '$1')
+    .replace(/\(?(?:https?:\/\/|www\.)[^\s)]+\)?/g, '')
+    .replace(/ {2,}/g, ' ')
+    .replace(/ ([.,!?])/g, '$1')
     // Strip di awal baris dipakai sebagai poin -> jadikan "- "
     .replace(/^[ \t]*[—–][ \t]+/gm, '- ')
     // Rentang angka/kata tanpa spasi (90–120, Senin–Jumat) tetap rentang, bukan koma
@@ -179,6 +220,30 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
   }
 
   /**
+   * Buat user baru tanpa langsung memakai pushName WA sebagai nama (sering berisi emoji/nama toko).
+   * pushName disimpan sebagai petunjuk `nama_wa` sampai user mengonfirmasi panggilannya.
+   */
+  function pastikanUserBaru(jid, namaPengirim) {
+    const ada = store.getUser(jid);
+    if (ada) return ada;
+    store.pastikanUser(jid, null);
+    const namaWa = bersihkanNamaWa(namaPengirim);
+    return namaWa ? store.updateUser(jid, { profil: { nama_wa: namaWa } }) : store.getUser(jid);
+  }
+
+  function pilihPromptDanTools(user, tahap, isPesanPertama) {
+    if (tahap === 'HARIAN') {
+      return {
+        tools: TOOLS_HARIAN,
+        systemPrompt: buatPromptHarian(user, store.getJadwalUser(user.jid), store.getLogRentang(user.jid, 7), store.getTeamHoreMember(user.jid)),
+      };
+    }
+    if (tahap === 'SUSUN_RENCANA') return { tools: TOOLS_ONBOARDING, systemPrompt: buatPromptOnboarding(user) };
+    if (tahap === 'REFLEKSI') return { tools: TOOLS_GRILL_ME, systemPrompt: buatPromptRefleksi(user) };
+    return { tools: TOOLS_GRILL_ME, systemPrompt: buatPromptGrillMe(user, isPesanPertama) };
+  }
+
+  /**
    * Proses satu pesan masuk (sudah digabung jika beruntun, sudah ditranskrip jika VN, sudah dibaca jika Foto).
    * Mengembalikan array pesan teks balasan: string[]
    */
@@ -203,40 +268,26 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
       }
     }
 
-    const user = store.pastikanUser(jid, namaPengirim);
+    const user = pastikanUserBaru(jid, namaPengirim);
     const history = store.getHistory(jid, config.chat.maxHistory);
     const isPesanPertama = history.length === 0;
     const isOnboarding = user.status === 'ONBOARDING';
 
-    // Sapaan singkat pertama kali: langsung kirim sambutan hangat & lengkap sebagai 2 bubble terpisah
+    // Sapaan singkat pertama kali: langsung kirim sambutan hangat dari persona tanpa memanggil AI
     if (isOnboarding && isPesanPertama && POLA_SAPAAN_RINGKAS.test(String(teks || '').trim())) {
-      const sapaan = user.nama ? `Halo ${user.nama}!` : 'Halo!';
-      const pertanyaanPembuka = user.nama
-        ? 'Sekarang lagi ada hal soal kesehatan yang pengen dibenahi kayak berat badan, tidur, rokok, atau gerak rutin, atau belum kepikiran apa-apa?'
-        : 'Biar makin akrab, enaknya aku panggil kamu siapa nih?';
-      const bubble1 = `${sapaan} Kenalin, aku dari *${config.botName}*. Kita ngobrol santai dulu sekitar *10–15 menit* ya biar aku benar-benar kenal keseharian kamu. Bebas balas pakai *Voice Note* juga biar lebih enak cerita.`;
-      const bubble2 = pertanyaanPembuka;
+      const sambutan = buatSambutanPertama(user);
       store.tambahHistory(jid, 'user', teks);
-      store.tambahHistory(jid, 'assistant', `${bubble1}\n\n${bubble2}`);
+      store.tambahHistory(jid, 'assistant', sambutan.join('\n\n'));
       store.sentuhInteraksi(jid);
-      return [bubble1, bubble2];
+      return sambutan;
     }
 
     const tier = isOnboarding ? 'smart' : 'cheap';
     const tahap = isOnboarding ? tentukanTahapOnboarding(user, history, teks) : 'HARIAN';
-    const tools = !isOnboarding ? TOOLS_HARIAN : tahap === 'SUSUN_RENCANA' ? TOOLS_ONBOARDING : TOOLS_GRILL_ME;
-    const systemPrompt = !isOnboarding
-      ? buatPromptHarian(
-          user,
-          store.getJadwalUser(jid),
-          store.getLogRentang(jid, 7),
-          store.getTeamHoreMember(jid),
-        )
-      : tahap === 'GRILL_ME'
-        ? buatPromptGrillMe(user, isPesanPertama)
-        : tahap === 'REFLEKSI'
-          ? buatPromptRefleksi(user)
-          : buatPromptOnboarding(user, isPesanPertama);
+    const { tools, systemPrompt: promptDasar } = pilihPromptDanTools(user, tahap, isPesanPertama);
+    // Tanda bahaya terdeteksi -> instruksi keselamatan ditaruh paling akhir agar diprioritaskan
+    const blokBahaya = blokTandaBahaya(deteksiTandaBahaya(teks));
+    const systemPrompt = blokBahaya ? `${promptDasar}\n\n${blokBahaya}` : promptDasar;
 
     const messages = [
       { role: 'system', content: systemPrompt },
@@ -370,4 +421,12 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
   };
 }
 
-module.exports = { buatAgent, rapikanJawaban, pecahBubble, tentukanTahapOnboarding, POLA_KODE_HORE };
+module.exports = {
+  buatAgent,
+  rapikanJawaban,
+  pecahBubble,
+  tentukanTahapOnboarding,
+  bersihkanNamaWa,
+  buatSambutanPertama,
+  POLA_KODE_HORE,
+};

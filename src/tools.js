@@ -30,7 +30,11 @@ const SCHEMA_JADWAL_ITEM = {
 };
 
 const PROPS_PROFIL_USER = {
-  nama: { type: 'string', description: 'Nama panggilan user.' },
+  nama: { type: 'string', description: 'Nama user yang sudah dikonfirmasi (tanpa sapaan), misal "Mirza".' },
+  panggilan: {
+    type: 'string',
+    description: 'Cara user ingin dipanggil, lengkap dengan sapaannya, misal "Mas Mirza", "Bu Rina", "Kak Dina", atau "Mirza" saja.',
+  },
   umur: { type: 'integer', description: 'Usia user dalam tahun (angka bulat, misal 32).' },
   jenis_kelamin: { type: 'string', enum: ['L', 'P'], description: 'Jenis kelamin user: "L" (laki-laki) atau "P" (perempuan).' },
   gaya_bahasa: { type: 'string', description: 'Preferensi bahasa & gaya bicara user jika disebutkan.' },
@@ -48,7 +52,10 @@ const PROPS_PROFIL_USER = {
   domisili: { type: 'string', description: 'Kota/daerah tempat tinggal user (digali bertahap secara natural).' },
   pekerjaan_dan_lokasi_kerja: { type: 'string', description: 'Bidang pekerjaan atau lokasi kerja user (digali bertahap secara natural).' },
   status_keluarga: { type: 'string', description: 'Status keluarga, misal "lajang", "menikah", "menikah, 2 anak" (digali bertahap secara natural).' },
-  etnis_atau_budaya: { type: 'string', description: 'Latar etnis/daerah/budaya jika tersirat dari obrolan, misal "Jawa", "Sunda", "Minang" (jangan ditanya frontal).' },
+  kuliner_daerah: {
+    type: 'string',
+    description: 'Kebiasaan makan atau kuliner daerah yang sering dikonsumsi, misal "sering masakan Padang", "suka sambal & lalapan", "sarapan nasi uduk" (jangan ditanya frontal).',
+  },
   kebiasaan_lain: { type: 'string', description: 'Hobi, kebiasaan harian lain, atau preferensi makanan/aktivitas.' },
   catatan_tambahan: { type: 'string', description: 'Info penting lain.' },
 };
@@ -66,7 +73,7 @@ const TOOLS_ONBOARDING = [
       nama: { type: 'string', description: 'Nama panggilan user.' },
       umur: { type: 'integer', description: 'Usia user dalam tahun jika belum tersimpan.' },
       jenis_kelamin: { type: 'string', enum: ['L', 'P'], description: 'Jenis kelamin user ("L" atau "P") jika belum tersimpan.' },
-      gaya_bahasa: { type: 'string', description: 'Gaya bicara & bahasa yang disepakati (default: semi-santai, hangat, persuasif, dan tegas ala personal trainer).' },
+      gaya_bahasa: { type: 'string', description: 'Gaya bicara & bahasa yang disepakati. Isi hanya jika user meminta gaya tertentu (default: santai, hangat, sabar, dan suportif).' },
       kondisi_fisik_dan_cedera: {
         type: 'string',
         description: 'Ringkasan kondisi fisik, cedera, atau pantangan gerak user (wajib diisi jika belum disimpan lewat simpan_profil_sementara).',
@@ -223,9 +230,35 @@ function cariJadwalTidakValid(daftarJadwal) {
   return masalah;
 }
 
+const SAPAAN_LAKI = /^(?:mas|pak|bapak|bang|abang|om|aa|kang|akang|uda|bli|koh|ko|cak|mase)\b/i;
+const SAPAAN_PEREMPUAN = /^(?:mbak|mba|bu|ibu|teh|teteh|ceu|uni|tante|neng|mbok|cik|ci|jeng|eneng)\b/i;
+
+/**
+ * Tebak jenis kelamin dari sapaan panggilan (Mas/Pak = L, Mbak/Bu = P). "Kak"/nama saja -> null (netral).
+ */
+function tebakJenisKelaminDariPanggilan(panggilan) {
+  const s = String(panggilan || '').trim();
+  if (SAPAAN_LAKI.test(s)) return 'L';
+  if (SAPAAN_PEREMPUAN.test(s)) return 'P';
+  return null;
+}
+
+/**
+ * "Mas Mirza" -> "Mirza"; "Kak" -> "" (tidak ada nama).
+ */
+function namaDariPanggilan(panggilan) {
+  return String(panggilan || '')
+    .trim()
+    .replace(SAPAAN_LAKI, '')
+    .replace(SAPAAN_PEREMPUAN, '')
+    .replace(/^(?:kak|kakak|dek|adik)\b/i, '')
+    .trim();
+}
+
 function kumpulkanUpdateProfil(args) {
   const profilUpdate = {};
   const kunciLangsung = [
+    'panggilan',
     'umur',
     'jenis_kelamin',
     'usia_dan_postur',
@@ -239,7 +272,7 @@ function kumpulkanUpdateProfil(args) {
     'domisili',
     'pekerjaan_dan_lokasi_kerja',
     'status_keluarga',
-    'etnis_atau_budaya',
+    'kuliner_daerah',
     'kebiasaan_lain',
     'catatan_tambahan',
   ];
@@ -248,9 +281,18 @@ function kumpulkanUpdateProfil(args) {
       profilUpdate[k] = args[k];
     }
   }
+  if (profilUpdate.jenis_kelamin) {
+    profilUpdate.jenis_kelamin = String(profilUpdate.jenis_kelamin).trim().toUpperCase();
+    if (!['L', 'P'].includes(profilUpdate.jenis_kelamin)) delete profilUpdate.jenis_kelamin;
+  }
+  if (!profilUpdate.jenis_kelamin && profilUpdate.panggilan) {
+    const tebakan = tebakJenisKelaminDariPanggilan(profilUpdate.panggilan);
+    if (tebakan) profilUpdate.jenis_kelamin = tebakan;
+  }
   const fields = {};
   if (Object.keys(profilUpdate).length > 0) fields.profil = profilUpdate;
-  if (args.nama) fields.nama = args.nama;
+  const nama = String(args.nama || '').trim() || namaDariPanggilan(profilUpdate.panggilan);
+  if (nama) fields.nama = nama;
   if (args.gaya_bahasa) fields.gaya_bahasa = args.gaya_bahasa;
   return fields;
 }
@@ -272,7 +314,10 @@ function buatEksekutorTools(store) {
         args.kondisi_fisik_dan_cedera || userLama.profil?.kondisi_fisik_dan_cedera || '',
       ).trim();
       const jenisKelamin = String(
-        args.jenis_kelamin || userLama.profil?.jenis_kelamin || '',
+        args.jenis_kelamin ||
+          userLama.profil?.jenis_kelamin ||
+          tebakJenisKelaminDariPanggilan(userLama.profil?.panggilan) ||
+          '',
       ).trim().toUpperCase();
 
       // Safety Gate 1: jenis kelamin wajib diketahui (L/P)
@@ -436,4 +481,7 @@ module.exports = {
   TOOLS_HARIAN,
   buatEksekutorTools,
   buatTemplateUndanganTeamHore,
+  kumpulkanUpdateProfil,
+  tebakJenisKelaminDariPanggilan,
+  namaDariPanggilan,
 };

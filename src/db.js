@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam, normalisasiHariPola } = require('./waktu');
 
 const VERSI_SKEMA = 1;
-const GAYA_BAHASA_DEFAULT = 'Santai, hangat, akrab, dan sopan seperti teman dekat yang paham kesehatan. Pakai bahasa obrolan WA sehari-hari (aku/kamu, bukan bahasa buku/artikel atau "Anda").';
+const GAYA_BAHASA_DEFAULT = 'Santai, hangat, sabar, dan suportif seperti teman yang paham kesehatan. Bahasa obrolan WA sehari-hari yang sopan, tidak baku, dan tidak menggurui (bukan bahasa buku/artikel atau "Anda").';
 
 function parseJsonAman(str, fallback = null) {
   if (!str) return fallback;

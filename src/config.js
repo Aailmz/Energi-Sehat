@@ -9,7 +9,10 @@ function parseList(val) {
 }
 
 const config = {
+  // Nama program/brand (dipakai di sapaan pembuka, undangan Team Hore, dan rekap)
   botName: (process.env.BOT_NAME || 'Energi Sehat').trim(),
+  // Nama persona pendamping (hanya disebut di sapaan pembuka)
+  personaName: (process.env.BOT_PERSONA_NAME || 'Esti').trim(),
   botPhoneNumber: String(process.env.BOT_PHONE_NUMBER || '').replace(/\D/g, ''),
 
   ai: {
