@@ -1,6 +1,6 @@
 const config = require('./config');
-const { formatWaktuLokal, formatTanggalTampil, zonaUser } = require('./waktu');
-const { sedangJeda, JEDA_TANPA_BATAS } = require('./db');
+const { formatWaktuLokal, formatTanggalTampil, zonaUser, tanggalHariIniISO, patokanTanggal } = require('./waktu');
+const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 
 // Satu sumber kebenaran untuk identitas & karakter pendamping, dipakai di semua prompt.
 const PERSONA = [
@@ -99,10 +99,15 @@ function ringkasStateGrillMe(user) {
 }
 
 function barisStatusJeda(user) {
-  if (!sedangJeda(user)) return null;
   const sampai =
     user.jeda_sampai === JEDA_TANPA_BATAS ? 'tanpa batas waktu, sampai user bilang lanjut' : `sampai ${formatTanggalTampil(user.jeda_sampai)} (inklusif)`;
-  return `PENDAMPINGAN: SEDANG JEDA ${sampai}. Pengingat, check-in, rekap mingguan, dan kabar ke Team Hore dimatikan sementara.`;
+  if (sedangJeda(user)) {
+    return `PENDAMPINGAN: SEDANG JEDA ${sampai}. Pengingat, check-in, rekap mingguan, dan kabar ke Team Hore dimatikan sementara.`;
+  }
+  if (jedaTerjadwal(user)) {
+    return `PENDAMPINGAN: JEDA TERJADWAL mulai ${formatTanggalTampil(user.jeda_mulai)} ${sampai}. Sebelum tanggal mulai, pengingat tetap jalan seperti biasa.`;
+  }
+  return null;
 }
 
 function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
@@ -110,6 +115,7 @@ function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
   const bagian = [
     `WAKTU SEKARANG (waktu lokal user): ${formatWaktuLokal(new Date(), zona)}`,
     `ZONA WAKTU USER: ${zona}. Semua jam jadwal ditulis dan dibaca dalam ${zona}.`,
+    `PATOKAN TANGGAL: ${patokanTanggal(tanggalHariIniISO(zona))}.`,
     ...barisIdentitas(user),
     `STATUS: ${user.status}`,
     barisStatusJeda(user),

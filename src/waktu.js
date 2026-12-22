@@ -292,6 +292,58 @@ function formatTanggalTampil(tanggal, tahunIni = tanggalHariIniISO().slice(0, 4)
   return String(y) === tahunIni ? teks : `${teks} ${y}`;
 }
 
+function geserTanggal(tanggal, hari) {
+  return tanggalMundurISO(-hari, new Date(`${tanggal}T12:00:00+07:00`));
+}
+
+const POLA_HARI_MULAI = /\b(?:mulai|pas|hari)\s+(?:hari\s+)?(senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b/;
+const WAKTU_RELATIF = String.raw`(?:besok|lusa|minggu depan|pekan depan|bulan depan|senin|selasa|rabu|kamis|jumat|sabtu|minggu|tanggal\s+\d{1,2})`;
+// "sampai besok", "hingga minggu depan", "minggu depan aku mulai lagi" = tanggal akhir, bukan tanggal mulai
+const POLA_BATAS_AKHIR = [
+  new RegExp(String.raw`\b(?:sampai|sampe|smpe|ampe|hingga)\s+(?:dengan\s+)?(?:hari\s+)?(?:${WAKTU_RELATIF}|\d{1,2})\b`, 'g'),
+  new RegExp(String.raw`\b${WAKTU_RELATIF}(?:\s+\S+){0,3}?\s+(?:mulai lagi|lanjut|lanjutin|aktif lagi|balik lagi|nyala(?:in|kan)? lagi)\b`, 'g'),
+];
+// "besok/lusa" baru dianggap awal jeda kalau jelas: "mulai besok" atau "besok aku cuti/mudik/berangkat/opname"
+const POLA_BESOK_LUSA_MULAI =
+  /\bmulai\s+(besok|lusa)\b|\b(besok|lusa)(?:\s+\S+){0,3}?\s+(?:cuti|mudik|libur|liburan|berangkat|opname|operasi|pergi|dinas|pulang kampung|keluar kota|ke luar kota)\b/;
+
+/**
+ * Tebak tanggal mulai di masa depan dari ucapan user: "besok", "lusa", "minggu depan" (Senin depan),
+ * "bulan depan" (tanggal 1), "mulai Jumat", "tanggal 28". Null kalau tidak ada / bukan masa depan.
+ */
+function tebakTanggalMulaiDariTeks(teks, hariIni = tanggalHariIniISO()) {
+  const t = POLA_BATAS_AKHIR.reduce((acc, pola) => acc.replaceAll(pola, ' '), String(teks || '').toLowerCase().replaceAll("jum'at", 'jumat'));
+  const urutanHariIni = DAFTAR_HARI.indexOf(hariLokal(new Date(`${hariIni}T12:00:00+07:00`)));
+  const besokLusa = t.match(POLA_BESOK_LUSA_MULAI);
+  if (besokLusa) return geserTanggal(hariIni, (besokLusa[1] || besokLusa[2]) === 'lusa' ? 2 : 1);
+  if (/\b(?:minggu|pekan) depan\b/.test(t)) return geserTanggal(hariIni, 7 - urutanHariIni);
+  if (/\bbulan depan\b/.test(t)) {
+    const [y, m] = hariIni.split('-').map(Number);
+    return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+  }
+  const hari = t.match(POLA_HARI_MULAI)?.[1];
+  if (hari) {
+    const selisih = (DAFTAR_HARI.indexOf(hari) - urutanHariIni + 7) % 7;
+    return selisih === 0 ? null : geserTanggal(hariIni, selisih);
+  }
+  const tgl = Number(t.match(/\btanggal\s+(\d{1,2})\b/)?.[1]);
+  if (tgl >= 1 && tgl <= 31) {
+    const [y, m, d] = hariIni.split('-').map(Number);
+    if (tgl === d) return null;
+    if (tgl > d) return `${y}-${String(m).padStart(2, '0')}-${String(tgl).padStart(2, '0')}`;
+    return m === 12 ? `${y + 1}-01-${String(tgl).padStart(2, '0')}` : `${y}-${String(m + 1).padStart(2, '0')}-${String(tgl).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+/**
+ * Patokan tanggal untuk AI (model tanpa reasoning sering salah menghitung "minggu depan").
+ */
+function patokanTanggal(hariIni = tanggalHariIniISO()) {
+  const urutan = DAFTAR_HARI.indexOf(hariLokal(new Date(`${hariIni}T12:00:00+07:00`)));
+  return `besok ${geserTanggal(hariIni, 1)}, lusa ${geserTanggal(hariIni, 2)}, Senin depan (awal minggu depan) ${geserTanggal(hariIni, 7 - urutan)}`;
+}
+
 module.exports = {
   ZONA_WAKTU,
   ZONA_INDONESIA,
@@ -316,4 +368,6 @@ module.exports = {
   cocokHari,
   hariPolaKeTeks,
   formatTanggalTampil,
+  tebakTanggalMulaiDariTeks,
+  patokanTanggal,
 };

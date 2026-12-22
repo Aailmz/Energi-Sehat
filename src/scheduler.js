@@ -195,7 +195,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
       // Cooldown agar Team Hore tidak di-spam
       if (rel.terakhir_alert_kendor && selisihHariISO(rel.terakhir_alert_kendor, tglHariIni) < config.teamHore.cooldownAlertHari) continue;
       // Member yang sedang jeda tidak dianggap kendor; hitungan dimulai lagi setelah jeda berakhir
-      if (sedangJeda({ jeda_sampai: rel.member_jeda_sampai }, tglHariIni)) continue;
+      if (sedangJeda({ jeda_sampai: rel.member_jeda_sampai, jeda_mulai: rel.member_jeda_mulai }, tglHariIni)) continue;
 
       const acuan = tanggalAcuanTerbaru(
         [store.getTanggalLogTerakhir(rel.member_jid), rel.member_terakhir_interaksi, rel.member_jeda_sampai, tanggalISO(new Date(rel.member_dibuat_pada))],
@@ -318,7 +318,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
     // Update singkat untuk Team Hore (privasi terjaga: hanya hari aktif, tanpa angka medis)
     for (const rel of store.listRelasiTeamHoreAktif()) {
       if (rel.terakhir_update_mingguan === tglHariIni) continue;
-      if (sedangJeda({ jeda_sampai: rel.member_jeda_sampai }, tglHariIni)) continue;
+      if (sedangJeda({ jeda_sampai: rel.member_jeda_sampai, jeda_mulai: rel.member_jeda_mulai }, tglHariIni)) continue;
       if (!rencanaCukupLamaUntukRekap(store.getUser(rel.member_jid), tglHariIni)) continue;
 
       const ringkasan = store.hitungRingkasanKonsistensi(rel.member_jid, 7, tglHariIni);

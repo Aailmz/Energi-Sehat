@@ -12,13 +12,14 @@ const {
   normalisasiHariPola,
 } = require('./waktu');
 
-const VERSI_SKEMA = 3;
+const VERSI_SKEMA = 4;
 
-// Kolom yang ditambahkan setelah skema awal (v2: jeda pendampingan, v3: penanda sapaan otomatis)
+// Kolom yang ditambahkan setelah skema awal (v2: jeda pendampingan, v3: penanda sapaan otomatis, v4: jeda terjadwal)
 const KOLOM_TAMBAHAN = [
   { tabel: 'users', kolom: 'jeda_sampai', tipe: 'TEXT' },
   { tabel: 'users', kolom: 'terakhir_sapa_kendor', tipe: 'TEXT' },
   { tabel: 'users', kolom: 'terakhir_sapa_onboarding', tipe: 'TEXT' },
+  { tabel: 'users', kolom: 'jeda_mulai', tipe: 'TEXT' },
 ];
 
 // Kolom users yang bisa diubah langsung lewat updateUser (whitelist, aman dari injeksi nama kolom)
@@ -29,6 +30,7 @@ const KOLOM_USER_SEDERHANA = [
   'terakhir_interaksi',
   'terakhir_rekap_mingguan',
   'jeda_sampai',
+  'jeda_mulai',
   'terakhir_sapa_kendor',
   'terakhir_sapa_onboarding',
 ];
@@ -211,17 +213,18 @@ function buatDb(lokasiDb) {
   }
 
   /**
-   * Jeda pengingat & sapaan otomatis sampai tanggal tertentu (inklusif). Tanpa tanggal = sampai user minta lanjut.
+   * Jeda pengingat & sapaan otomatis dari mulaiTanggal sampai sampaiTanggal (keduanya inklusif).
+   * Tanpa sampaiTanggal = sampai user minta lanjut. mulaiTanggal di masa depan = jeda terjadwal.
    */
-  function jedaPendampingan(jid, sampaiTanggal = JEDA_TANPA_BATAS) {
-    return updateUser(jid, { jeda_sampai: sampaiTanggal });
+  function jedaPendampingan(jid, sampaiTanggal = JEDA_TANPA_BATAS, mulaiTanggal = tanggalHariIniISO()) {
+    return updateUser(jid, { jeda_mulai: mulaiTanggal, jeda_sampai: sampaiTanggal });
   }
 
   /**
-   * Akhiri jeda. jeda_sampai diisi kemarin (bukan dikosongkan) supaya hitungan "kendor" dimulai dari sekarang.
+   * Akhiri (atau batalkan) jeda. jeda_sampai diisi kemarin (bukan dikosongkan) supaya hitungan "kendor" dimulai dari sekarang.
    */
   function lanjutkanPendampingan(jid) {
-    return updateUser(jid, { jeda_sampai: tanggalMundurISO(1) });
+    return updateUser(jid, { jeda_mulai: null, jeda_sampai: tanggalMundurISO(1) });
   }
 
   function sentuhInteraksi(jid, tanggal = tanggalHariIniISO()) {
@@ -322,12 +325,12 @@ function buatDb(lokasiDb) {
       JOIN users u ON u.jid = j.user_jid
       WHERE j.aktif = 1
         AND u.status = 'AKTIF'
-        AND (u.jeda_sampai IS NULL OR u.jeda_sampai < ?)
+        AND (u.jeda_sampai IS NULL OR u.jeda_sampai < ? OR (u.jeda_mulai IS NOT NULL AND u.jeda_mulai > ?))
         AND ${SQL_ZONA_USER} = ?
         AND j.jam_wib >= ? AND j.jam_wib <= ?
         AND (j.terakhir_terkirim IS NULL OR j.terakhir_terkirim != ?)
       ORDER BY j.jam_wib ASC, j.id ASC
-    `).all(tanggalHariIni, zona, jamAwal, jamAkhir, tanggalHariIni);
+    `).all(tanggalHariIni, tanggalHariIni, zona, jamAwal, jamAkhir, tanggalHariIni);
   }
 
   function tandaiJadwalTerkirim(jadwalId, tanggalHariIni) {
@@ -503,7 +506,8 @@ function buatDb(lokasiDb) {
   function listRelasiTeamHoreAktif() {
     return db.prepare(`
       SELECT th.*, u.nama AS member_nama, u.status AS member_status, u.dibuat_pada AS member_dibuat_pada,
-             u.jeda_sampai AS member_jeda_sampai, u.terakhir_interaksi AS member_terakhir_interaksi
+             u.jeda_sampai AS member_jeda_sampai, u.jeda_mulai AS member_jeda_mulai,
+             u.terakhir_interaksi AS member_terakhir_interaksi
       FROM team_hore th
       JOIN users u ON u.jid = th.member_jid
       WHERE th.status = 'AKTIF' AND u.status = 'AKTIF' AND th.supporter_jid IS NOT NULL
@@ -595,10 +599,18 @@ function buatDb(lokasiDb) {
 }
 
 /**
- * True kalau user sedang menjeda pendampingan pada tanggal tersebut (jeda_sampai inklusif).
+ * True kalau user sedang menjeda pendampingan pada tanggal tersebut (jeda_mulai & jeda_sampai inklusif).
  */
 function sedangJeda(user, tanggal = tanggalHariIniISO()) {
-  return Boolean(user?.jeda_sampai && user.jeda_sampai >= tanggal);
+  if (!user?.jeda_sampai || user.jeda_sampai < tanggal) return false;
+  return !user.jeda_mulai || user.jeda_mulai <= tanggal;
 }
 
-module.exports = { buatDb, buatKodeUndangan, sedangJeda, GAYA_BAHASA_DEFAULT, JEDA_TANPA_BATAS };
+/**
+ * True kalau user punya jeda yang baru akan mulai setelah tanggal tersebut.
+ */
+function jedaTerjadwal(user, tanggal = tanggalHariIniISO()) {
+  return Boolean(user?.jeda_mulai && user.jeda_mulai > tanggal && user.jeda_sampai >= user.jeda_mulai);
+}
+
+module.exports = { buatDb, buatKodeUndangan, sedangJeda, jedaTerjadwal, GAYA_BAHASA_DEFAULT, JEDA_TANPA_BATAS };

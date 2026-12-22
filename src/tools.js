@@ -7,8 +7,9 @@ const {
   normalisasiZona,
   tebakZonaDariDomisili,
   zonaUser,
+  tebakTanggalMulaiDariTeks,
 } = require('./waktu');
-const { sedangJeda, JEDA_TANPA_BATAS } = require('./db');
+const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { buatKartuRencana } = require('./kartu');
 
 const fn = (name, description, properties = {}, required = []) => ({
@@ -346,15 +347,18 @@ const TOOLS_HARIAN = [
   ),
   fn(
     'jeda_pendampingan',
-    'Jeda sementara semua pengingat, check-in, rekap mingguan, dan kabar kendor ke Team Hore saat user minta rehat (misal sakit, mudik, liburan, sibuk berat). Isi jumlah_hari ATAU sampai_tanggal; kosongkan keduanya kalau user minta berhenti sampai dia sendiri bilang lanjut.',
+    'Jeda sementara semua pengingat, check-in, rekap mingguan, dan kabar kendor ke Team Hore saat user minta rehat (misal sakit, mudik, liburan, sibuk berat). ' +
+      'Kalau jedanya baru mulai nanti (misal "minggu depan", "mulai Jumat"), WAJIB isi mulai_tanggal; hitung tanggalnya dari WAKTU SEKARANG di STATE. ' +
+      'Isi jumlah_hari ATAU sampai_tanggal; kosongkan keduanya kalau user minta berhenti sampai dia sendiri bilang lanjut.',
     {
-      jumlah_hari: { type: 'integer', description: `Lama jeda dalam hari, termasuk hari ini (maks ${MAKS_HARI_JEDA}).` },
+      mulai_tanggal: { type: 'string', description: 'Tanggal pertama jeda (YYYY-MM-DD). Kosongkan kalau jeda mulai hari ini.' },
+      jumlah_hari: { type: 'integer', description: `Lama jeda dalam hari, dihitung dari tanggal mulai (maks ${MAKS_HARI_JEDA}).` },
       sampai_tanggal: { type: 'string', description: 'Tanggal terakhir jeda (YYYY-MM-DD, inklusif). Pengingat jalan lagi sehari sesudahnya.' },
     },
   ),
   fn(
     'lanjutkan_pendampingan',
-    'Aktifkan lagi pengingat & check-in setelah jeda, saat user bilang mau lanjut.',
+    'Aktifkan lagi pengingat & check-in setelah jeda (atau batalkan jeda yang sudah dijadwalkan), saat user bilang mau lanjut.',
   ),
   fn(
     'perbarui_profil_user',
@@ -481,7 +485,8 @@ function kumpulkanUpdateProfil(args) {
   if (zona) profilUpdate.zona_waktu = zona;
   const fields = {};
   if (Object.keys(profilUpdate).length > 0) fields.profil = profilUpdate;
-  const nama = String(args.nama || '').trim() || namaDariPanggilan(profilUpdate.panggilan);
+  // Nama disimpan tanpa sapaan ("Mas Dimas" -> "Dimas")
+  const nama = namaDariPanggilan(args.nama) || namaDariPanggilan(profilUpdate.panggilan);
   if (nama) fields.nama = nama;
   if (args.gaya_bahasa) fields.gaya_bahasa = args.gaya_bahasa;
   return fields;
@@ -540,17 +545,25 @@ function rakitPerubahanPlan(planLama, args) {
 }
 
 /**
- * Tanggal terakhir jeda (inklusif). Null kalau tanggalnya tidak valid.
+ * Rentang jeda { mulai, sampai } (keduanya inklusif). Null kalau tanggalnya tidak valid.
  */
-function tentukanAkhirJeda(args = {}) {
+function tentukanRentangJeda(args = {}) {
   const hariIni = tanggalHariIniISO();
+  let mulai = hariIni;
+  if (teksTerisi(args.mulai_tanggal)) {
+    mulai = args.mulai_tanggal.trim();
+    if (!POLA_TANGGAL_ISO.test(mulai) || mulai < hariIni) return null;
+  }
   if (teksTerisi(args.sampai_tanggal)) {
-    const tgl = args.sampai_tanggal.trim();
-    return POLA_TANGGAL_ISO.test(tgl) && tgl >= hariIni ? tgl : null;
+    const sampai = args.sampai_tanggal.trim();
+    return POLA_TANGGAL_ISO.test(sampai) && sampai >= mulai ? { mulai, sampai } : null;
   }
   const jumlah = Math.round(Number(args.jumlah_hari));
-  if (jumlah > 0) return tanggalMundurISO(-(Math.min(MAKS_HARI_JEDA, jumlah) - 1));
-  return JEDA_TANPA_BATAS;
+  if (jumlah > 0) {
+    const dari = new Date(`${mulai}T12:00:00+07:00`);
+    return { mulai, sampai: tanggalMundurISO(-(Math.min(MAKS_HARI_JEDA, jumlah) - 1), dari) };
+  }
+  return { mulai, sampai: JEDA_TANPA_BATAS };
 }
 
 function buatEksekutorTools(store) {
@@ -628,7 +641,8 @@ function buatEksekutorTools(store) {
         profil: profilTambahan,
         plan: planBaru,
       };
-      if (args.nama) fields.nama = args.nama;
+      const namaBersih = namaDariPanggilan(args.nama);
+      if (namaBersih) fields.nama = namaBersih;
       if (args.gaya_bahasa) fields.gaya_bahasa = args.gaya_bahasa;
 
       const userBaru = store.updateUser(ctx.jid, fields);
@@ -726,27 +740,38 @@ function buatEksekutorTools(store) {
     },
 
     async jeda_pendampingan(args, ctx) {
-      const sampai = tentukanAkhirJeda(args);
-      if (!sampai) {
-        return { ok: false, error: 'TANGGAL_TIDAK_VALID: sampai_tanggal harus YYYY-MM-DD dan tidak boleh sebelum hari ini.' };
+      // Model tanpa reasoning sering lupa mulai_tanggal saat user bilang "minggu depan cuti": tebak dari ucapan user
+      const tebakanMulai = teksTerisi(args.mulai_tanggal) ? null : tebakTanggalMulaiDariTeks(ctx.teksUser);
+      const rentang = tentukanRentangJeda(tebakanMulai ? { ...args, mulai_tanggal: tebakanMulai } : args);
+      if (!rentang) {
+        return {
+          ok: false,
+          error: 'TANGGAL_TIDAK_VALID: tanggal harus YYYY-MM-DD, mulai_tanggal tidak boleh sebelum hari ini, dan sampai_tanggal tidak boleh sebelum tanggal mulai.',
+        };
       }
-      store.jedaPendampingan(ctx.jid, sampai);
+      const { mulai, sampai } = rentang;
+      store.jedaPendampingan(ctx.jid, sampai, mulai);
       const tanpaBatas = sampai === JEDA_TANPA_BATAS;
+      const nanti = mulai > tanggalHariIniISO();
       return {
         ok: true,
+        jeda_mulai: mulai,
         jeda_sampai: tanpaBatas ? null : sampai,
         tanpa_batas: tanpaBatas,
         catatan:
-          'Pengingat, check-in, rekap mingguan, dan kabar kendor ke Team Hore berhenti sementara. ' +
-          (tanpaBatas ? 'Jeda berlaku sampai user bilang lanjut. ' : 'Pengingat jalan lagi otomatis sehari setelah tanggal jeda. ') +
-          'Beri tahu user dengan hangat, dan bahwa dia cukup bilang "lanjut" kapan pun mau mulai lagi.',
+          (tebakanMulai ? `Tanggal mulai diisi otomatis ${mulai} sesuai ucapan user. ` : '') +
+          (nanti
+            ? `Jeda baru mulai ${mulai}; sampai sebelum tanggal itu pengingat tetap jalan seperti biasa. `
+            : 'Pengingat, check-in, rekap mingguan, dan kabar kendor ke Team Hore berhenti mulai hari ini. ') +
+          (tanpaBatas ? 'Jeda berlaku sampai user bilang lanjut. ' : `Pengingat jalan lagi otomatis sehari setelah ${sampai}. `) +
+          'Sebutkan tanggalnya dengan jelas ke user, dan bahwa dia cukup bilang "lanjut" kapan pun mau mulai lagi.',
       };
     },
 
     async lanjutkan_pendampingan(args, ctx) {
       const user = store.pastikanUser(ctx.jid);
-      if (!sedangJeda(user)) {
-        return { ok: true, catatan: 'User tidak sedang jeda; pengingat memang sudah aktif.' };
+      if (!sedangJeda(user) && !jedaTerjadwal(user)) {
+        return { ok: true, catatan: 'User tidak sedang jeda dan tidak punya jeda terjadwal; pengingat memang sudah aktif.' };
       }
       store.lanjutkanPendampingan(ctx.jid);
       return { ok: true, jumlah_jadwal_aktif: store.getJadwalUser(ctx.jid).length };
@@ -800,5 +825,5 @@ module.exports = {
   gabungDaftar,
   tambahPeristiwa,
   rakitPerubahanPlan,
-  tentukanAkhirJeda,
+  tentukanRentangJeda,
 };

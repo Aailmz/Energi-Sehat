@@ -589,7 +589,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
       .join('\n\n');
 
     const messages = [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: teks }];
-    const konteks = { jid, sumber, pesanTambahan: [], pesanSebelum: [] };
+    const konteks = { jid, sumber, teksUser: teks, pesanTambahan: [], pesanSebelum: [] };
     const hasil = await jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks, teksUser: teks });
     if (hasil.gagal) return hasil.gagal;
 
