@@ -2,15 +2,43 @@ const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam, normalisasiHariPola } = require('./waktu');
+const {
+  tanggalISO,
+  tanggalHariIniISO,
+  tanggalMundurISO,
+  jamMenitLokal,
+  zonaUser,
+  normalisasiJam,
+  normalisasiHariPola,
+} = require('./waktu');
 
-const VERSI_SKEMA = 2;
+const VERSI_SKEMA = 3;
 
-// Kolom yang ditambahkan setelah skema awal (v2: jeda pendampingan)
-const KOLOM_TAMBAHAN = [{ tabel: 'users', kolom: 'jeda_sampai', tipe: 'TEXT' }];
+// Kolom yang ditambahkan setelah skema awal (v2: jeda pendampingan, v3: penanda sapaan otomatis)
+const KOLOM_TAMBAHAN = [
+  { tabel: 'users', kolom: 'jeda_sampai', tipe: 'TEXT' },
+  { tabel: 'users', kolom: 'terakhir_sapa_kendor', tipe: 'TEXT' },
+  { tabel: 'users', kolom: 'terakhir_sapa_onboarding', tipe: 'TEXT' },
+];
 
 // Kolom users yang bisa diubah langsung lewat updateUser (whitelist, aman dari injeksi nama kolom)
-const KOLOM_USER_SEDERHANA = ['nama', 'status', 'gaya_bahasa', 'terakhir_interaksi', 'terakhir_rekap_mingguan', 'jeda_sampai'];
+const KOLOM_USER_SEDERHANA = [
+  'nama',
+  'status',
+  'gaya_bahasa',
+  'terakhir_interaksi',
+  'terakhir_rekap_mingguan',
+  'jeda_sampai',
+  'terakhir_sapa_kendor',
+  'terakhir_sapa_onboarding',
+];
+
+// Zona user dibaca dari profil_json; nilai rusak/tak dikenal dianggap WIB supaya pengingat tidak hilang
+const SQL_ZONA_USER = `CASE
+  WHEN json_valid(u.profil_json) AND json_extract(u.profil_json, '$.zona_waktu') IN ('WITA', 'WIT')
+  THEN json_extract(u.profil_json, '$.zona_waktu')
+  ELSE 'WIB'
+END`;
 
 // Penanda jeda tanpa batas waktu (berhenti sampai user minta lanjut)
 const JEDA_TANPA_BATAS = '9999-12-31';
@@ -204,6 +232,21 @@ function buatDb(lokasiDb) {
     return db.prepare("SELECT * FROM users WHERE status = 'AKTIF'").all().map(formatUser);
   }
 
+  function listUserOnboardingBelumDisapa() {
+    return db
+      .prepare("SELECT * FROM users WHERE status = 'ONBOARDING' AND terakhir_sapa_onboarding IS NULL")
+      .all()
+      .map(formatUser);
+  }
+
+  /**
+   * Jadwal yang jamnya sudah lewat saat dibuat baru mulai besok (tidak langsung "disusulkan" scheduler).
+   */
+  function penandaTerlewatHariIni(userJid, jam, sekarang = new Date()) {
+    const zona = zonaUser(getUser(userJid));
+    return jam < jamMenitLokal(sekarang, zona) ? tanggalISO(sekarang, zona) : null;
+  }
+
   // ========== JADWAL USER ==========
 
   function getJadwalUser(userJid, hanyaAktif = true) {
@@ -217,8 +260,8 @@ function buatDb(lokasiDb) {
     const tx = db.transaction((items) => {
       db.prepare('DELETE FROM jadwal_user WHERE user_jid = ?').run(userJid);
       const insert = db.prepare(`
-        INSERT INTO jadwal_user (user_jid, nama_rutinitas, hari_pola, jam_wib, tipe, konteks, aktif)
-        VALUES (?, ?, ?, ?, ?, ?, 1)
+        INSERT INTO jadwal_user (user_jid, nama_rutinitas, hari_pola, jam_wib, tipe, konteks, aktif, terakhir_terkirim)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?)
       `);
       for (const item of items) {
         const jam = normalisasiJam(item.jam_wib || item.jam);
@@ -231,6 +274,7 @@ function buatDb(lokasiDb) {
           jam,
           String(item.tipe || 'PENGINGAT').toUpperCase() === 'CHECKIN' ? 'CHECKIN' : 'PENGINGAT',
           String(item.konteks || '').trim(),
+          penandaTerlewatHariIni(userJid, jam),
         );
       }
     });
@@ -248,8 +292,8 @@ function buatDb(lokasiDb) {
       throw new Error(`Pola hari tidak dikenali: ${item.hari_pola}. Pakai setiap_hari, hari_kerja, akhir_pekan, atau daftar hari seperti senin,rabu,jumat.`);
     }
     const info = db.prepare(`
-      INSERT INTO jadwal_user (user_jid, nama_rutinitas, hari_pola, jam_wib, tipe, konteks, aktif)
-      VALUES (?, ?, ?, ?, ?, ?, 1)
+      INSERT INTO jadwal_user (user_jid, nama_rutinitas, hari_pola, jam_wib, tipe, konteks, aktif, terakhir_terkirim)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?)
     `).run(
       userJid,
       String(item.nama_rutinitas || item.nama || 'Rutinitas Sehat').trim(),
@@ -257,6 +301,7 @@ function buatDb(lokasiDb) {
       jam,
       String(item.tipe || 'PENGINGAT').toUpperCase() === 'CHECKIN' ? 'CHECKIN' : 'PENGINGAT',
       String(item.konteks || '').trim(),
+      penandaTerlewatHariIni(userJid, jam),
     );
     return db.prepare('SELECT * FROM jadwal_user WHERE id = ?').get(info.lastInsertRowid);
   }
@@ -266,7 +311,11 @@ function buatDb(lokasiDb) {
     return info.changes > 0;
   }
 
-  function getJadwalJatuhTempo(jamWib, tanggalHariIni) {
+  /**
+   * Jadwal user di zona tertentu yang jamnya jatuh di rentang [jamAwal, jamAkhir] dan belum terkirim hari itu.
+   * Rentang dipakai untuk menyusulkan pengingat yang terlewat (misal bot sempat restart).
+   */
+  function getJadwalJatuhTempo(jamAkhir, tanggalHariIni, { jamAwal = jamAkhir, zona = 'WIB' } = {}) {
     return db.prepare(`
       SELECT j.*, u.nama AS user_nama, u.gaya_bahasa, u.status AS user_status
       FROM jadwal_user j
@@ -274,9 +323,11 @@ function buatDb(lokasiDb) {
       WHERE j.aktif = 1
         AND u.status = 'AKTIF'
         AND (u.jeda_sampai IS NULL OR u.jeda_sampai < ?)
-        AND j.jam_wib = ?
+        AND ${SQL_ZONA_USER} = ?
+        AND j.jam_wib >= ? AND j.jam_wib <= ?
         AND (j.terakhir_terkirim IS NULL OR j.terakhir_terkirim != ?)
-    `).all(tanggalHariIni, jamWib, tanggalHariIni);
+      ORDER BY j.jam_wib ASC, j.id ASC
+    `).all(tanggalHariIni, zona, jamAwal, jamAkhir, tanggalHariIni);
   }
 
   function tandaiJadwalTerkirim(jadwalId, tanggalHariIni) {
@@ -371,7 +422,9 @@ function buatDb(lokasiDb) {
 
   function hitungRingkasanKonsistensi(userJid, jumlahHari = 7, sampaiTanggal = tanggalHariIniISO()) {
     const logs = getLogRentang(userJid, jumlahHari, sampaiTanggal);
-    const hariAktif = new Set(logs.map((l) => l.tanggal));
+    // Hari izin (sakit/berhalangan) bukan hari aktif, tapi tetap dihitung terpisah
+    const hariAktif = new Set(logs.filter((l) => l.kategori !== 'izin').map((l) => l.tanggal));
+    const hariIzin = new Set(logs.filter((l) => l.kategori === 'izin' && !hariAktif.has(l.tanggal)).map((l) => l.tanggal));
     const perKategori = {};
     for (const l of logs) {
       perKategori[l.kategori] = (perKategori[l.kategori] || 0) + 1;
@@ -379,6 +432,7 @@ function buatDb(lokasiDb) {
     return {
       jumlahHari,
       hariTercatat: hariAktif.size,
+      hariIzin: hariIzin.size,
       totalLog: logs.length,
       perKategori,
       tanggalTerakhir: getTanggalLogTerakhir(userJid),
@@ -449,7 +503,7 @@ function buatDb(lokasiDb) {
   function listRelasiTeamHoreAktif() {
     return db.prepare(`
       SELECT th.*, u.nama AS member_nama, u.status AS member_status, u.dibuat_pada AS member_dibuat_pada,
-             u.jeda_sampai AS member_jeda_sampai
+             u.jeda_sampai AS member_jeda_sampai, u.terakhir_interaksi AS member_terakhir_interaksi
       FROM team_hore th
       JOIN users u ON u.jid = th.member_jid
       WHERE th.status = 'AKTIF' AND u.status = 'AKTIF' AND th.supporter_jid IS NOT NULL
@@ -511,6 +565,7 @@ function buatDb(lokasiDb) {
     lanjutkanPendampingan,
     sentuhInteraksi,
     listUserAktif,
+    listUserOnboardingBelumDisapa,
     getJadwalUser,
     gantiSemuaJadwalUser,
     tambahJadwalUser,

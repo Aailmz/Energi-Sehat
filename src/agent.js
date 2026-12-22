@@ -2,7 +2,7 @@ const config = require('./config');
 const { buatPromptGrillMe, buatPromptRefleksi, buatPromptOnboarding, buatPromptHarian } = require('./prompts');
 const { TOOLS_GRILL_ME, TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = require('./tools');
 const { deteksiTandaBahaya, blokTandaBahaya } = require('./keselamatan');
-const { tanggalHariIniISO, selisihHariISO } = require('./waktu');
+const { tanggalHariIniISO, selisihHariISO, zonaUser } = require('./waktu');
 
 const MAX_TOOL_ITERATIONS = 6;
 const TOOL_PENCATAT = new Set([
@@ -317,7 +317,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
       const giliranUser = history.filter((h) => h.role === 'user').length;
       return {
         tools: saringTools(TOOLS_HARIAN),
-        systemPrompt: buatPromptHarian(user, store.getJadwalUser(user.jid), store.getLogRentang(user.jid, 7), store.getTeamHoreMember(user.jid), {
+        systemPrompt: buatPromptHarian(user, store.getJadwalUser(user.jid), store.getLogRentang(user.jid, 7, tanggalHariIniISO(zonaUser(user))), store.getTeamHoreMember(user.jid), {
           ...opsi,
           bolehGaliFaktor: giliranUser % 3 === 2,
         }),

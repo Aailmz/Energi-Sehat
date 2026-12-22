@@ -1,5 +1,5 @@
 const config = require('./config');
-const { formatWaktuWIB, formatTanggalTampil } = require('./waktu');
+const { formatWaktuLokal, formatTanggalTampil, zonaUser } = require('./waktu');
 const { sedangJeda, JEDA_TANPA_BATAS } = require('./db');
 
 // Satu sumber kebenaran untuk identitas & karakter pendamping, dipakai di semua prompt.
@@ -106,8 +106,10 @@ function barisStatusJeda(user) {
 }
 
 function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
+  const zona = zonaUser(user);
   const bagian = [
-    `WAKTU SEKARANG: ${formatWaktuWIB()}`,
+    `WAKTU SEKARANG (waktu lokal user): ${formatWaktuLokal(new Date(), zona)}`,
+    `ZONA WAKTU USER: ${zona}. Semua jam jadwal ditulis dan dibaca dalam ${zona}.`,
     ...barisIdentitas(user),
     `STATUS: ${user.status}`,
     barisStatusJeda(user),
@@ -126,7 +128,7 @@ function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
 
   if (jadwals && jadwals.length > 0) {
     const teksJadwal = jadwals
-      .map((j) => `- [ID ${j.id}] ${j.jam_wib} WIB (${j.hari_pola}) | ${j.tipe} | ${j.nama_rutinitas}${j.konteks ? `: ${j.konteks}` : ''}`)
+      .map((j) => `- [ID ${j.id}] ${j.jam_wib} ${zona} (${j.hari_pola}) | ${j.tipe} | ${j.nama_rutinitas}${j.konteks ? `: ${j.konteks}` : ''}`)
       .join('\n');
     bagian.push(`JADWAL PENGINGAT AKTIF:\n${teksJadwal}`);
   } else {
@@ -356,8 +358,20 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
   ].join('\n');
 }
 
-function buatPromptPengingat(user, jadwal) {
+function potongTeks(teks, maks = 200) {
+  const bersih = String(teks || '').replaceAll(/\s+/g, ' ').trim();
+  return bersih.length > maks ? `${bersih.slice(0, maks - 3)}...` : bersih;
+}
+
+function teksObrolanTerakhir(history = []) {
+  return history.map((h) => `- ${h.role === 'user' ? 'User' : 'Kamu'}: ${potongTeks(h.content)}`).join('\n');
+}
+
+function buatPromptPengingat(user, jadwal, konteks = {}) {
   const p = user.profil || {};
+  const zona = konteks.zona || zonaUser(user);
+  const logsHariIni = konteks.logsHariIni || [];
+  const history = konteks.historyTerakhir || [];
   return [
     PERSONA,
     `GAYA BICARA & BAHASA: ${user.gaya_bahasa}`,
@@ -365,14 +379,58 @@ function buatPromptPengingat(user, jadwal) {
     '',
     `Tugas: Tulis SATU pesan WhatsApp singkat (1 sampai 2 kalimat) untuk ${jadwal.tipe === 'CHECKIN' ? 'check-in' : 'mengingatkan'} rutinitas berikut:`,
     `- Rutinitas: ${jadwal.nama_rutinitas}`,
-    `- Jam: ${jadwal.jam_wib} WIB`,
+    `- Jadwal: ${jadwal.jam_wib} ${zona}${konteks.jamSekarang && konteks.jamSekarang !== jadwal.jam_wib ? ` (sekarang sudah ${konteks.jamSekarang} ${zona}, jadi jangan menyebut jamnya dengan kaku)` : ''}`,
     jadwal.konteks ? `- Konteks tambahan: ${jadwal.konteks}` : '',
+    `- Catatan user hari ini: ${logsHariIni.length ? logsHariIni.map((l) => `[${l.kategori}] ${potongTeks(l.ringkasan, 120)}`).join('; ') : '(belum ada)'}`,
+    history.length ? `- Obrolan terakhir:\n${teksObrolanTerakhir(history)}` : '',
     '',
-    'Nada: ramah dan menyemangati, bukan memerintah. Ajak user membalas singkat (teks, voice note, atau foto) kalau sudah selesai atau ada kendala.',
-    'Jangan pakai salam bertele-tele, jangan pakai tanda pisah panjang, jangan menulis link.',
+    'Aturan:',
+    '- Kalau dari catatan atau obrolan terakhir rutinitas ini ternyata SUDAH dilakukan hari ini, jangan mengingatkan; ganti jadi apresiasi singkat 1 kalimat.',
+    '- Kalau di obrolan terakhir user bilang sedang sakit, berduka, atau berhalangan hari ini, balas persis: SKIP',
+    '- Jangan mengulang kalimat pembuka yang sama dengan pengingatmu sebelumnya di obrolan terakhir.',
+    '- Nada ramah dan menyemangati, bukan memerintah. Ajak user membalas singkat (teks, voice note, atau foto) kalau sudah selesai atau ada kendala.',
+    '- Jangan pakai salam bertele-tele, jangan pakai tanda pisah panjang, jangan menulis link.',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function buatPromptSapaKendor(user, hariKosong) {
+  const p = user.profil || {};
+  const plan = user.plan || {};
+  return [
+    PERSONA,
+    `GAYA BICARA & BAHASA: ${user.gaya_bahasa}`,
+    `Panggil user: ${p.panggilan || user.nama || 'kamu'}`,
+    '',
+    `Situasi: sudah ${hariKosong} hari user belum ada kabar atau laporan. Rencananya: ${potongTeks(plan.detail_program?.fokus_utama || plan.ringkasan_plan || 'kebiasaan sehat harian', 160)}.`,
+    plan.detail_program?.plan_b ? `Plan B yang pernah disepakati: ${potongTeks(plan.detail_program.plan_b, 160)}.` : '',
+    '',
+    'Tugas: Tulis SATU pesan WhatsApp singkat (2 sampai 3 kalimat) untuk menyapa dengan peduli:',
+    '- Jangan menyalahkan, menyindir, atau menghitung-hitung bolongnya. Tanyakan kabarnya dulu.',
+    '- Tawarkan mulai lagi dari versi paling ringan (pakai Plan B kalau ada), ATAU bilang boleh rehat dulu dengan membalas *jeda dulu*.',
+    '- Maksimal 1 emoji, jangan pakai tanda pisah panjang, jangan menulis link.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function buatPromptSapaOnboarding(user, history = []) {
+  const p = user.profil || {};
+  return [
+    PERSONA,
+    `GAYA BICARA & BAHASA: ${user.gaya_bahasa}`,
+    `Panggil user: ${p.panggilan || user.nama || '(belum tahu namanya, jangan pakai nama)'}`,
+    '',
+    'Situasi: user berhenti di tengah obrolan kenalan beberapa hari lalu. Ini satu-satunya sapaan yang akan dikirim.',
+    `Obrolan terakhir:\n${teksObrolanTerakhir(history)}`,
+    '',
+    'Tugas: Tulis SATU pesan WhatsApp singkat (1 sampai 2 kalimat):',
+    '- Sapa hangat, singgung singkat sampai mana obrolan terakhir, lalu bilang dia boleh lanjut kapan saja tanpa tekanan.',
+    '- Jangan mengulang pertanyaan panjang dan jangan menjelaskan program lagi.',
+    '- Kalau di obrolan terakhir user jelas bilang tidak mau lanjut, minta berhenti, atau bilang nanti dia yang kabari, balas persis: SKIP',
+    '- Jangan pakai tanda pisah panjang, jangan menulis link.',
+  ].join('\n');
 }
 
 function buatPromptEvaluasiMingguan(user, ringkasan, logs7Hari) {
@@ -387,7 +445,8 @@ function buatPromptEvaluasiMingguan(user, ringkasan, logs7Hari) {
     `Panggil user: ${p.panggilan || user.nama || 'kamu'}`,
     '',
     'Tugas: Buat pesan *Evaluasi Mingguan* yang ringkas, jujur, dan membangun (2 sampai 3 paragraf pendek).',
-    `Data 7 hari terakhir: tercatat aktif ${ringkasan.hariTercatat} dari 7 hari (total ${ringkasan.totalLog} catatan).`,
+    `Data 7 hari terakhir: tercatat aktif ${ringkasan.hariTercatat} dari 7 hari (total ${ringkasan.totalLog} catatan).` +
+      (ringkasan.hariIzin ? ` Ada ${ringkasan.hariIzin} hari izin (sakit/berhalangan); jangan dihitung sebagai bolong.` : ''),
     `Plan aktif: ${JSON.stringify(user.plan || {})}`,
     `Rincian log:\n${teksLog}`,
     '',
@@ -410,5 +469,7 @@ module.exports = {
   buatPromptOnboarding,
   buatPromptHarian,
   buatPromptPengingat,
+  buatPromptSapaKendor,
+  buatPromptSapaOnboarding,
   buatPromptEvaluasiMingguan,
 };

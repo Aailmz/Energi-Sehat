@@ -1,5 +1,13 @@
 const config = require('./config');
-const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam, normalisasiHariPola } = require('./waktu');
+const {
+  tanggalHariIniISO,
+  tanggalMundurISO,
+  normalisasiJam,
+  normalisasiHariPola,
+  normalisasiZona,
+  tebakZonaDariDomisili,
+  zonaUser,
+} = require('./waktu');
 const { sedangJeda, JEDA_TANPA_BATAS } = require('./db');
 const { buatKartuRencana } = require('./kartu');
 
@@ -24,7 +32,10 @@ const SCHEMA_JADWAL_ITEM = {
       type: 'string',
       description: 'Pola hari: "setiap_hari", "hari_kerja", "akhir_pekan", atau daftar hari dipisah koma misal "senin,rabu,jumat". Tulis "jumat" tanpa apostrof.',
     },
-    jam_wib: { type: 'string', description: 'Jam pengingat format 24 jam HH:MM saja tanpa teks lain, misal "06:30" atau "20:00" (jam 7 malam = "19:00").' },
+    jam_wib: {
+      type: 'string',
+      description: 'Jam pengingat dalam waktu lokal user (ZONA WAKTU USER di STATE), format 24 jam HH:MM saja tanpa teks lain, misal "06:30" atau "20:00" (jam 7 malam = "19:00").',
+    },
     tipe: { type: 'string', enum: ['PENGINGAT', 'CHECKIN'], description: 'PENGINGAT untuk mulai aktivitas, CHECKIN untuk evaluasi/lapor.' },
     konteks: { type: 'string', description: 'Catatan singkat untuk pesan pengingat, misal "siapkan sepatu dan minum air putih dulu".' },
   },
@@ -162,7 +173,12 @@ const PROPS_PROFIL_USER = {
   sarana: { type: 'array', items: { type: 'string' }, description: 'Alat/sarana dan lingkungan sekitar yang dimiliki user.' },
   preferensi_aktivitas: { type: 'string', description: 'Jenis aktivitas/olahraga yang disukai atau dihindari user.' },
   hambatan: { type: 'string', description: 'Hambatan atau pemicu kendor dari pengalaman sebelumnya.' },
-  domisili: { type: 'string', description: 'Kota/daerah tempat tinggal user (digali bertahap secara natural).' },
+  domisili: { type: 'string', description: 'Kota/daerah tempat tinggal user (digali bertahap secara natural). Zona waktu ditebak otomatis dari sini.' },
+  zona_waktu: {
+    type: 'string',
+    enum: ['WIB', 'WITA', 'WIT'],
+    description: 'Zona waktu user, HANYA kalau user menyebutnya langsung atau mengoreksi jam pengingat yang meleset.',
+  },
   pekerjaan_dan_lokasi_kerja: { type: 'string', description: 'Bidang pekerjaan atau lokasi kerja user (digali bertahap secara natural).' },
   status_keluarga: { type: 'string', description: 'Status keluarga, misal "lajang", "menikah", "menikah, 2 anak" (digali bertahap secara natural).' },
   kuliner_daerah: {
@@ -265,7 +281,7 @@ const TOOLS_HARIAN = [
         additionalProperties: true,
         description: 'Data angka/detail terstruktur jika ada, misal {"kalori": 550, "protein_g": 32} atau {"sistolik": 125, "diastolik": 80} atau {"durasi_menit": 25}.',
       },
-      tanggal: { type: 'string', description: 'Opsional YYYY-MM-DD (WIB) jika user melaporkan untuk hari kemarin. Kosongkan untuk hari ini.' },
+      tanggal: { type: 'string', description: 'Opsional YYYY-MM-DD (waktu lokal user) jika user melaporkan untuk hari kemarin. Kosongkan untuk hari ini.' },
     },
     ['kategori', 'ringkasan'],
   ),
@@ -454,6 +470,9 @@ function kumpulkanUpdateProfil(args) {
     const tebakan = tebakJenisKelaminDariPanggilan(profilUpdate.panggilan);
     if (tebakan) profilUpdate.jenis_kelamin = tebakan;
   }
+  // Zona waktu: yang disebut user menang; kalau tidak, tebak dari domisili (hanya kalau jelas)
+  const zona = normalisasiZona(args.zona_waktu) || (profilUpdate.domisili ? tebakZonaDariDomisili(profilUpdate.domisili) : null);
+  if (zona) profilUpdate.zona_waktu = zona;
   const fields = {};
   if (Object.keys(profilUpdate).length > 0) fields.profil = profilUpdate;
   const nama = String(args.nama || '').trim() || namaDariPanggilan(profilUpdate.panggilan);
@@ -625,7 +644,7 @@ function buatEksekutorTools(store) {
         return { ok: false, error: 'RINGKASAN_KOSONG: isi `ringkasan` dengan laporan user yang jelas sebelum mencatat.' };
       }
       const log = store.catatLogHarian(ctx.jid, {
-        tanggal: args.tanggal || tanggalHariIniISO(),
+        tanggal: args.tanggal || tanggalHariIniISO(zonaUser(store.getUser(ctx.jid))),
         kategori: args.kategori,
         ringkasan: args.ringkasan,
         data: args.data || {},
@@ -643,8 +662,9 @@ function buatEksekutorTools(store) {
 
     async lihat_progres(args, ctx) {
       const hari = Math.min(30, Math.max(1, Number(args.jumlah_hari) || 7));
-      const ringkasan = store.hitungRingkasanKonsistensi(ctx.jid, hari);
-      const logs = store.getLogRentang(ctx.jid, hari).slice(0, 20);
+      const hariIni = tanggalHariIniISO(zonaUser(store.getUser(ctx.jid)));
+      const ringkasan = store.hitungRingkasanKonsistensi(ctx.jid, hari, hariIni);
+      const logs = store.getLogRentang(ctx.jid, hari, hariIni).slice(0, 20);
       return {
         ok: true,
         ringkasan,

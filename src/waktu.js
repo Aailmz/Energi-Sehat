@@ -1,24 +1,8 @@
-// Semua perhitungan tanggal & jam memakai WIB (Asia/Jakarta), bukan UTC.
+// Default semua perhitungan memakai WIB (Asia/Jakarta), bukan UTC.
+// User di WITA/WIT bisa punya zona sendiri (profil.zona_waktu); jam jadwal disimpan sebagai jam lokal user.
 const ZONA_WAKTU = 'Asia/Jakarta';
-
-const fmtTanggal = new Intl.DateTimeFormat('en-CA', {
-  timeZone: ZONA_WAKTU,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
-const fmtJamMenit = new Intl.DateTimeFormat('en-GB', {
-  timeZone: ZONA_WAKTU,
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
-
-const fmtHariEn = new Intl.DateTimeFormat('en-US', {
-  timeZone: ZONA_WAKTU,
-  weekday: 'short',
-});
+const ZONA_INDONESIA = { WIB: 'Asia/Jakarta', WITA: 'Asia/Makassar', WIT: 'Asia/Jayapura' };
+const DAFTAR_ZONA = Object.keys(ZONA_INDONESIA);
 
 const MAP_HARI = {
   Sun: 'minggu',
@@ -32,16 +16,47 @@ const MAP_HARI = {
 
 const DAFTAR_HARI = ['senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu'];
 
-function tanggalISO(date = new Date()) {
-  return fmtTanggal.format(date);
+/**
+ * "wita", "Asia/Makassar", " WIT " -> kode zona baku; null kalau tidak dikenal.
+ */
+function normalisasiZona(zona) {
+  const teks = String(zona || '').trim().toUpperCase();
+  if (ZONA_INDONESIA[teks]) return teks;
+  const dariIana = DAFTAR_ZONA.find((k) => ZONA_INDONESIA[k].toUpperCase() === teks);
+  return dariIana || null;
 }
 
-function tanggalHariIniISO() {
-  return tanggalISO(new Date());
+function zonaUser(user) {
+  return normalisasiZona(user?.profil?.zona_waktu) || 'WIB';
 }
 
-function tanggalMundurISO(jumlahHari, dari = new Date()) {
-  return tanggalISO(new Date(dari.getTime() - jumlahHari * 24 * 60 * 60 * 1000));
+const cacheFormatter = new Map();
+const OPSI_FORMATTER = {
+  tanggal: ['en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }],
+  jam: ['en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }],
+  hari: ['en-US', { weekday: 'short' }],
+};
+
+function formatter(jenis, zona) {
+  const kode = normalisasiZona(zona) || 'WIB';
+  const kunci = `${jenis}:${kode}`;
+  if (!cacheFormatter.has(kunci)) {
+    const [locale, opsi] = OPSI_FORMATTER[jenis];
+    cacheFormatter.set(kunci, new Intl.DateTimeFormat(locale, { ...opsi, timeZone: ZONA_INDONESIA[kode] }));
+  }
+  return cacheFormatter.get(kunci);
+}
+
+function tanggalISO(date = new Date(), zona = 'WIB') {
+  return formatter('tanggal', zona).format(date);
+}
+
+function tanggalHariIniISO(zona = 'WIB') {
+  return tanggalISO(new Date(), zona);
+}
+
+function tanggalMundurISO(jumlahHari, dari = new Date(), zona = 'WIB') {
+  return tanggalISO(new Date(dari.getTime() - jumlahHari * 24 * 60 * 60 * 1000), zona);
 }
 
 function selisihHariISO(awalISO, akhirISO) {
@@ -50,17 +65,76 @@ function selisihHariISO(awalISO, akhirISO) {
   return Math.round((Date.UTC(yb, mb - 1, db) - Date.UTC(ya, ma - 1, da)) / (24 * 60 * 60 * 1000));
 }
 
+function jamMenitLokal(date = new Date(), zona = 'WIB') {
+  // Beberapa versi ICU menulis tengah malam sebagai "24:00"
+  return formatter('jam', zona).format(date).replace(/^24/, '00');
+}
+
 function jamMenitWIB(date = new Date()) {
-  return fmtJamMenit.format(date);
+  return jamMenitLokal(date, 'WIB');
+}
+
+function hariLokal(date = new Date(), zona = 'WIB') {
+  return MAP_HARI[formatter('hari', zona).format(date)] || 'senin';
 }
 
 function hariWIB(date = new Date()) {
-  const en = fmtHariEn.format(date);
-  return MAP_HARI[en] || 'senin';
+  return hariLokal(date, 'WIB');
+}
+
+function formatWaktuLokal(date = new Date(), zona = 'WIB') {
+  const kode = normalisasiZona(zona) || 'WIB';
+  return `${hariLokal(date, kode)}, ${tanggalISO(date, kode)} ${jamMenitLokal(date, kode)} ${kode}`;
 }
 
 function formatWaktuWIB(date = new Date()) {
-  return `${hariWIB(date)}, ${tanggalISO(date)} ${jamMenitWIB(date)} WIB`;
+  return formatWaktuLokal(date, 'WIB');
+}
+
+/**
+ * Geser jam "HH:MM" sebanyak menit (boleh negatif), dibatasi di hari yang sama (00:00 sampai 23:59).
+ */
+function geserMenit(jam, menit) {
+  const [h, m] = String(jam).split(':').map(Number);
+  const total = Math.min(23 * 60 + 59, Math.max(0, h * 60 + m + menit));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+// Petunjuk zona dari domisili. Hanya kata yang jelas; "Kalimantan" saja dibiarkan (bisa WIB atau WITA).
+const KATA_ZONA_WIT = [
+  'papua', 'jayapura', 'sorong', 'manokwari', 'merauke', 'timika', 'nabire', 'biak', 'wamena', 'fakfak', 'raja ampat',
+  'maluku', 'ambon', 'ternate', 'tidore', 'tual', 'sofifi', 'halmahera', 'morotai',
+];
+const KATA_ZONA_WITA = [
+  'bali', 'denpasar', 'badung', 'gianyar', 'tabanan', 'buleleng', 'singaraja', 'kuta', 'ubud', 'jimbaran',
+  'lombok', 'mataram', 'ntb', 'nusa tenggara', 'sumbawa', 'bima', 'ntt', 'kupang', 'flores', 'labuan bajo', 'ende', 'maumere', 'sumba',
+  'sulawesi', 'makassar', 'manado', 'gorontalo', 'palu', 'kendari', 'mamuju', 'parepare', 'pare-pare', 'bitung', 'tomohon', 'gowa', 'maros',
+  'kalimantan timur', 'kaltim', 'kalimantan selatan', 'kalsel', 'kalimantan utara', 'kaltara',
+  'balikpapan', 'samarinda', 'bontang', 'banjarmasin', 'banjarbaru', 'tarakan', 'penajam', 'kutai',
+];
+const KATA_ZONA_WIB = [
+  'jawa', 'jakarta', 'jabodetabek', 'bogor', 'depok', 'tangerang', 'bekasi', 'bandung', 'cimahi', 'sukabumi', 'cirebon', 'tasikmalaya',
+  'banten', 'serang', 'cilegon', 'semarang', 'solo', 'surakarta', 'yogyakarta', 'jogja', 'yogya', 'magelang', 'klaten', 'purwokerto',
+  'tegal', 'pekalongan', 'surabaya', 'sidoarjo', 'gresik', 'malang', 'kediri', 'jember', 'banyuwangi', 'madura',
+  'sumatera', 'sumatra', 'medan', 'aceh', 'padang', 'palembang', 'pekanbaru', 'riau', 'jambi', 'bengkulu', 'lampung', 'batam',
+  'kepri', 'bangka', 'belitung', 'kalimantan barat', 'kalbar', 'pontianak', 'singkawang', 'kalimantan tengah', 'kalteng',
+  'palangkaraya', 'palangka raya', 'sampit',
+];
+
+function cocokKataDaerah(teks, daftar) {
+  return daftar.some((kata) => new RegExp(`(?:^|[^a-z])${kata}(?:$|[^a-z])`).test(teks));
+}
+
+/**
+ * Tebak zona waktu dari teks domisili (misal "Denpasar, Bali" -> WITA). Null kalau tidak yakin.
+ */
+function tebakZonaDariDomisili(domisili) {
+  const teks = String(domisili || '').toLowerCase().slice(0, 120);
+  if (!teks.trim()) return null;
+  if (cocokKataDaerah(teks, KATA_ZONA_WIT)) return 'WIT';
+  if (cocokKataDaerah(teks, KATA_ZONA_WITA)) return 'WITA';
+  if (cocokKataDaerah(teks, KATA_ZONA_WIB)) return 'WIB';
+  return null;
 }
 
 /**
@@ -220,14 +294,23 @@ function formatTanggalTampil(tanggal, tahunIni = tanggalHariIniISO().slice(0, 4)
 
 module.exports = {
   ZONA_WAKTU,
+  ZONA_INDONESIA,
+  DAFTAR_ZONA,
   DAFTAR_HARI,
+  normalisasiZona,
+  zonaUser,
+  tebakZonaDariDomisili,
   tanggalISO,
   tanggalHariIniISO,
   tanggalMundurISO,
   selisihHariISO,
+  jamMenitLokal,
   jamMenitWIB,
+  hariLokal,
   hariWIB,
+  formatWaktuLokal,
   formatWaktuWIB,
+  geserMenit,
   normalisasiJam,
   normalisasiHariPola,
   cocokHari,

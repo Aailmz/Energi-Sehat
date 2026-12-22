@@ -8,6 +8,7 @@
  */
 const { terapkanUpdateProfil, FAKTOR_KESEHATAN_BAKU } = require('./tools');
 const { profilTanpaFlag } = require('./prompts');
+const { normalisasiZona } = require('./waktu');
 
 const FIELD_TEKS = [
   'nama',
@@ -36,6 +37,7 @@ const PROMPT_EKSTRAKSI = [
   '- "panggilan": sapaan + nama sesuai keinginan user, misal "Mas Mirza", "Bu Rina", "Kak Dina".',
   '- "jenis_kelamin": "L" atau "P", hanya kalau jelas (sapaan Mas/Pak/Mbak/Bu yang dipilih user, atau user menyebutnya).',
   '- "umur": angka bulat tahun.',
+  '- "zona_waktu": "WIB", "WITA", atau "WIT", HANYA kalau user menyebutnya langsung (misal "di sini jam 7 WITA"). Dari domisili akan ditebak otomatis, jadi jangan menebak sendiri.',
   '- "gaya_bahasa": HANYA kalau user meminta gaya bicara atau bahasa tertentu.',
   '- Teks: "kesibukan", "pola_makan_minum_tidur", "kondisi_fisik_dan_cedera" (termasuk hamil/menyusui), "preferensi_aktivitas", "hambatan", "usia_dan_postur", "domisili", "pekerjaan_dan_lokasi_kerja", "status_keluarga", "kuliner_daerah", "kebiasaan_lain".',
   '- Daftar teks: "goals" (hal yang ingin dibenahi), "sarana" (alat/tempat olahraga yang dimiliki).',
@@ -88,6 +90,8 @@ function sanitasiHasilEkstraksi(obj) {
   if (Number.isInteger(umur) && umur >= 5 && umur <= 110) hasil.umur = umur;
   const jk = String(obj.jenis_kelamin || '').trim().toUpperCase();
   if (jk === 'L' || jk === 'P') hasil.jenis_kelamin = jk;
+  const zona = normalisasiZona(obj.zona_waktu);
+  if (zona) hasil.zona_waktu = zona;
   if (obj.faktor_kesehatan && typeof obj.faktor_kesehatan === 'object' && !Array.isArray(obj.faktor_kesehatan)) {
     hasil.faktor_kesehatan = obj.faktor_kesehatan;
   }

@@ -1,4 +1,4 @@
-const { hariPolaKeTeks } = require('./waktu');
+const { hariPolaKeTeks, zonaUser } = require('./waktu');
 
 const MAKS_PANJANG_BAGIAN = 400;
 
@@ -30,10 +30,11 @@ function buatKartuRencana(user, jadwals = []) {
   const plan = user?.plan || {};
   const detail = plan.detail_program || {};
   const nama = sapaanKartu(user);
+  const zona = zonaUser(user);
 
   const pengingat = jadwals
     .slice(0, 8)
-    .map((j) => `- ${j.jam_wib} WIB, ${hariPolaKeTeks(j.hari_pola)}: ${teksBersih(j.nama_rutinitas)}`);
+    .map((j) => `- ${j.jam_wib} ${zona}, ${hariPolaKeTeks(j.hari_pola)}: ${teksBersih(j.nama_rutinitas)}`);
 
   const isi = [
     `📋 *Rencana${nama ? ` ${nama}` : ''}*`,
