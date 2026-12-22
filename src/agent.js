@@ -88,6 +88,13 @@ function adaKlaim(isi, daftarPola) {
 
 const POLA_MINTA_INGATKAN = /\b(?:ingetin|ingatin|ingatkan|ingetkan|reminder|pengingat|alarm)\b/i;
 const TOOL_JADWAL = new Set(['tambah_jadwal', 'hapus_jadwal', 'simpan_plan_user']);
+// User membahas jeda/lanjut pendampingan ("jeda dulu ya", "maksudku jedanya mulai minggu depan", "udah balik, lanjut")
+const POLA_MINTA_JEDA =
+  /\b(?:jeda(?:nya|in)?|pause|cuti|libur(?:an)?|mudik|rehat|stop|berhenti|lanjut(?:in|kan)?|(?:aktif(?:in|kan)?|nyala(?:in|kan)?|mulai|jalan)\s+lagi)\b/i;
+// Balasan yang menyatakan status jeda/pengingat berubah ("aku koreksi ya, jedanya baru mulai Senin depan", "pengingatnya tetap jalan")
+const POLA_KLAIM_JEDA =
+  /\b(?:pengingat|reminder|ingetan|jeda|pendampingan)(?:nya)?\b.{0,60}?\b(?:berhenti|stop|libur|dijeda|jeda|off|tetap\s+jalan|tetep\s+jalan|jalan\s+lagi|aktif\s+lagi|nyala\s+lagi|lanjut|mulai|sampai|baru|batal)\b|\b(?:udah|sudah|aku|saya)\s+(?:aku\s+)?(?:jeda|jedain|betulin|benerin|koreksi|ubah|ubahin|ganti|gantiin|atur|aturin|stop|stopin|hentikan|lanjutkan|lanjutin|aktifin|aktifkan|nyalain)\b/i;
+const TOOL_JEDA = new Set(['jeda_pendampingan', 'lanjutkan_pendampingan']);
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
 const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
 
@@ -447,6 +454,14 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
       return (
         '[PESAN SISTEM] User minta diingatkan dan kamu menjanjikan akan mengingatkan, padahal belum ada jadwal yang ditambahkan di giliran ini. ' +
         'Jika ini jam/rutinitas baru, panggil `tambah_jadwal` SEKARANG. Jika jadwal itu SUDAH ADA di JADWAL PENGINGAT AKTIF, tidak perlu tool; tulis ulang dengan jelas bahwa pengingat itu memang sudah terpasang. Jangan sebut pesan sistem ini.'
+      );
+    }
+    const jedaBerubah = [...toolSukses].some((n) => TOOL_JEDA.has(n));
+    if (!jedaBerubah && POLA_MINTA_JEDA.test(teksUser) && adaKlaim(isi, [POLA_KLAIM_JEDA])) {
+      return (
+        '[PESAN SISTEM] Kamu barusan menyatakan jeda/pengingat sudah diatur, diubah, atau dilanjutkan, padahal tool `jeda_pendampingan` / `lanjutkan_pendampingan` BELUM dipanggil di giliran ini, jadi status jeda di sistem BELUM berubah (lihat baris PENDAMPINGAN di STATE). ' +
+        'Jika user minta jeda atau mengoreksi tanggal jedanya, panggil `jeda_pendampingan` SEKARANG (isi `mulai_tanggal` kalau jedanya baru mulai nanti, misalnya "minggu depan" = Senin depan di PATOKAN TANGGAL). ' +
+        'Jika user minta mulai lagi, panggil `lanjutkan_pendampingan`. Jika user tidak minta mengubah jeda, tulis ulang jawabanmu tanpa mengklaim status pengingat berubah. Jangan sebut pesan sistem ini.'
       );
     }
     const adaPencatatSukses = [...toolSukses].some((n) => TOOL_PENCATAT.has(n));
