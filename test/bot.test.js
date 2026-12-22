@@ -2026,3 +2026,27 @@ test('prompt grill me: panggilan cukup ditanya sekali di sapaan pembuka, giliran
   assert.doesNotMatch(prompt, /YANG MASIH PERLU DIGALI[^\n]*panggilan/);
   store.close();
 });
+
+test('team hore: contoh calon Team Hore netral, tidak menebak status hubungan user', async () => {
+  const { buatPromptOnboarding } = require('../src/prompts');
+  const { TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = require('../src/tools');
+  const store = buatDb(':memory:');
+  const jid = '628913@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'aman', _tahap: 'SUSUN_RENCANA' } });
+  const prompt = buatPromptOnboarding(store.getUser(jid));
+  assert.match(prompt, /keluarga, sahabat, atau teman kantor.*jangan sebut istri, suami, atau pacar/s);
+
+  // Contoh di schema tool tidak lagi menanamkan "istri"/"pasangan"
+  const semuaDeskripsi = JSON.stringify([...TOOLS_ONBOARDING, ...TOOLS_HARIAN]);
+  assert.doesNotMatch(semuaDeskripsi, /\\"(?:istri|suami|pacar|pasangan)\\"/);
+
+  // Catatan setelah rencana tersimpan (tepat sebelum AI menawarkan Team Hore) ikut membawa aturan contoh netral
+  const tools = buatEksekutorTools(store);
+  const hasil = await tools.simpan_plan_user(
+    { ringkasan_plan: 'Jalan siang 15 menit', kondisi_fisik_dan_cedera: 'aman', daftar_jadwal: [{ nama_rutinitas: 'Jalan siang', hari_pola: 'hari_kerja', jam_wib: '12:30' }] },
+    { jid },
+  );
+  assert.equal(hasil.ok, true);
+  assert.match(hasil.catatan, /jangan sebut istri, suami, atau pacar/);
+  store.close();
+});
