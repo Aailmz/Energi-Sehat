@@ -11,14 +11,24 @@ const ATURAN_UMUM_WA = [
   '- Bukan dokter: dilarang mendiagnosis atau mengubah dosis obat. Untuk keluhan berat/angka ekstrem, sarankan cek ke dokter.',
 ].join('\n');
 
+/**
+ * Buang flag internal (berawalan "_") agar tidak ikut masuk ke prompt.
+ */
+function profilTanpaFlag(profil) {
+  const bersih = {};
+  for (const [k, v] of Object.entries(profil || {})) {
+    if (!k.startsWith('_')) bersih[k] = v;
+  }
+  return bersih;
+}
+
 function ringkasStateGrillMe(user) {
   const p = user.profil || {};
   const bagian = [
     `NAMA USER: ${user.nama || '(belum tahu)'}`,
     `GAYA BAHASA: ${user.gaya_bahasa}`,
   ];
-  const profilBersih = { ...p };
-  delete profilBersih._sudah_refleksi;
+  const profilBersih = profilTanpaFlag(p);
 
   if (Object.keys(profilBersih).length > 0) {
     bagian.push(`INFO YANG SUDAH DIKETAHUI: ${JSON.stringify(profilBersih)}`);
@@ -48,8 +58,9 @@ function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
     `GAYA BAHASA PILIHAN USER: ${user.gaya_bahasa}`,
   ];
 
-  if (user.profil && Object.keys(user.profil).length > 0) {
-    bagian.push(`PROFIL USER: ${JSON.stringify(user.profil)}`);
+  const profilBersih = profilTanpaFlag(user.profil);
+  if (Object.keys(profilBersih).length > 0) {
+    bagian.push(`PROFIL USER: ${JSON.stringify(profilBersih)}`);
   }
 
   if (user.plan && Object.keys(user.plan).length > 0) {
@@ -243,6 +254,7 @@ function buatPromptEvaluasiMingguan(user, ringkasan, logs7Hari) {
 
 module.exports = {
   ATURAN_UMUM_WA,
+  profilTanpaFlag,
   buatPromptGrillMe,
   buatPromptRefleksi,
   buatPromptOnboarding,

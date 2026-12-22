@@ -47,11 +47,15 @@ function tentukanTahapOnboarding(user, history, teksBaru) {
   return 'GRILL_ME';
 }
 
+const MAKS_BUBBLE = 4;
+const POLA_BARIS_DAFTAR = /^(?:[-•*]|\d+[.)])\s+/;
+
 /**
  * Pecah balasan panjang berparagraf menjadi beberapa bubble chat WA terpisah,
- * sambil tetap menjaga blok daftar poin tetap menyatu di satu bubble.
+ * sambil tetap menjaga blok daftar poin tetap menyatu di satu bubble
+ * dan membatasi jumlah bubble agar chat tidak banjir.
  */
-function pecahBubble(teks) {
+function pecahBubble(teks, maksBubble = MAKS_BUBBLE) {
   const bersih = rapikanJawaban(teks);
   if (!bersih) return [];
   const bagian = bersih
@@ -60,25 +64,42 @@ function pecahBubble(teks) {
     .filter(Boolean);
   if (bagian.length <= 1) return bagian;
 
-  // Gabungkan judul pendek berakhiran ":" dengan daftar poin di paragraf berikutnya
+  // Gabungkan daftar poin dengan judul berakhiran ":" atau dengan poin sebelumnya
   const hasil = [];
   for (const b of bagian) {
     const prev = hasil[hasil.length - 1];
-    const isDaftar = /^(?:[-•*]|\d+\.)\s+/.test(b);
-    if (prev && isDaftar && prev.endsWith(':')) {
+    const isDaftar = POLA_BARIS_DAFTAR.test(b);
+    const barisTerakhirPrev = prev ? prev.split('\n').pop() : '';
+    if (prev && isDaftar && (prev.endsWith(':') || POLA_BARIS_DAFTAR.test(barisTerakhirPrev))) {
       hasil[hasil.length - 1] = `${prev}\n${b}`;
     } else {
       hasil.push(b);
     }
   }
+
+  if (hasil.length > maksBubble) {
+    const kepala = hasil.slice(0, maksBubble - 1);
+    kepala.push(hasil.slice(maksBubble - 1).join('\n\n'));
+    return kepala;
+  }
   return hasil;
 }
+
 function rapikanJawaban(teks) {
   return String(teks || '')
     .trim()
     .replace(/\*\*/g, '*')
+    // Judul markdown (#) tidak dirender WhatsApp
+    .replace(/^#{1,6}\s+/gm, '')
+    // Strip di awal baris dipakai sebagai poin -> jadikan "- "
+    .replace(/^[ \t]*[—–][ \t]+/gm, '- ')
+    // Rentang angka/kata tanpa spasi (90–120, Senin–Jumat) tetap rentang, bukan koma
+    .replace(/(\d)\s*[—–]\s*(\d)/g, '$1-$2')
+    .replace(/(\d)\s*--\s*(\d)/g, '$1-$2')
+    .replace(/(\S)[—–](\S)/g, '$1-$2')
+    // Sisanya (tanda pisah sebagai jeda kalimat) -> koma
     .replace(/\s*[—–]\s*/g, ', ')
-    .replace(/--/g, ', ');
+    .replace(/\s*--\s*/g, ', ');
 }
 
 function buatAgent({ store, llm, kirimNotifKeJid = null }) {
