@@ -402,6 +402,115 @@ test('agent: pengaman anti-klaim palsu onboarding menegur AI jika belum panggil 
   store.close();
 });
 
+test('agent: anti-klaim tidak salah tangkap "tercatat" saat membaca progres lama', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628224@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Rina', status: 'AKTIF' });
+  store.catatLogHarian(jid, { kategori: 'olahraga', ringkasan: 'Jalan 20 menit' });
+
+  let panggilan = 0;
+  const mockLlm = {
+    async panggilChat() {
+      panggilan++;
+      if (panggilan === 1) {
+        return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 't1', type: 'function', function: { name: 'lihat_progres', arguments: '{}' } }] } }] };
+      }
+      return { choices: [{ message: { role: 'assistant', content: 'Minggu ini kamu sudah tercatat olahraga 1 kali, mantap!' } }] };
+    },
+  };
+  const balasan = await buatAgent({ store, llm: mockLlm }).prosesPesan({ jid, teks: 'progresku minggu ini gimana?' });
+  assert.equal(panggilan, 2);
+  assert.match(balasan[0], /1 kali/);
+
+  // Kalimat yang hanya merujuk data ("kamu tercatat ...") tanpa tool juga tidak dianggap klaim mencatat
+  let panggilan2 = 0;
+  const mockLlm2 = {
+    async panggilChat() {
+      panggilan2++;
+      return { choices: [{ message: { role: 'assistant', content: 'Dari catatan, kemarin kamu tercatat jalan 20 menit.' } }] };
+    },
+  };
+  await buatAgent({ store, llm: mockLlm2 }).prosesPesan({ jid, teks: 'kemarin aku ngapain aja ya?' });
+  assert.equal(panggilan2, 1);
+  store.close();
+});
+
+test('agent: tahap onboarding lengket, kata "setuju"/"kunci" biasa tidak loncat ke rencana', () => {
+  const kosong = { profil: {} };
+  assert.equal(tentukanTahapOnboarding(kosong, [], 'aku setuju sih tidurku berantakan'), 'GRILL_ME');
+  assert.equal(tentukanTahapOnboarding(kosong, [], 'kunci motorku hilang kemarin'), 'GRILL_ME');
+  assert.equal(tentukanTahapOnboarding(kosong, [], 'langsung aja bikinin rencananya'), 'SUSUN_RENCANA');
+  assert.equal(tentukanTahapOnboarding(kosong, [], 'Setuju, kunci aja plannya'), 'SUSUN_RENCANA');
+  // Setelah masuk SUSUN_RENCANA, pesan biasa berikutnya tidak mundur ke GRILL_ME
+  assert.equal(tentukanTahapOnboarding({ profil: { _tahap: 'SUSUN_RENCANA' } }, [], 'kerja di laptop'), 'SUSUN_RENCANA');
+});
+
+test('agent: tahap SUSUN_RENCANA disimpan agar giliran berikutnya tidak mundur', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628225@s.whatsapp.net';
+  store.pastikanUser(jid, 'Tono');
+  const agent = buatAgent({
+    store,
+    llm: { panggilChat: async () => ({ choices: [{ message: { role: 'assistant', content: 'Boleh, sebelum nyusun aku perlu tahu dulu ada cedera nggak?' } }] }) },
+  });
+  await agent.prosesPesan({ jid, teks: 'langsung aja bikinin rencana' });
+  assert.equal(store.getUser(jid).profil._tahap, 'SUSUN_RENCANA');
+  store.close();
+});
+
+test('agent: argumen tool JSON rusak tidak menyimpan log sampah', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628226@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Rina', status: 'AKTIF' });
+  const pesanTool = [];
+  let panggilan = 0;
+  const mockLlm = {
+    async panggilChat({ messages }) {
+      panggilan++;
+      if (panggilan === 1) {
+        return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 't1', type: 'function', function: { name: 'catat_log_harian', arguments: '{"kategori":"makanan","ringkasan":"nasi' } }] } }] };
+      }
+      pesanTool.push(messages.filter((m) => m.role === 'tool').pop()?.content);
+      return { choices: [{ message: { role: 'assistant', content: 'Maaf, bisa ulang menunya apa aja?' } }] };
+    },
+  };
+  await buatAgent({ store, llm: mockLlm }).prosesPesan({ jid, teks: 'makan nasi padang' });
+  assert.equal(store.getLogRentang(jid, 7).length, 0);
+  assert.match(pesanTool[0], /ARGUMEN_TIDAK_VALID/);
+  store.close();
+});
+
+test('db: laporan yang sama di hari yang sama tidak dicatat dua kali', () => {
+  const store = buatDb(':memory:');
+  const jid = '628227@s.whatsapp.net';
+  store.pastikanUser(jid, 'Rina');
+  const a = store.catatLogHarian(jid, { tanggal: '2026-12-20', kategori: 'olahraga', ringkasan: 'Jalan pagi 20 menit' });
+  const b = store.catatLogHarian(jid, { tanggal: '2026-12-20', kategori: 'olahraga', ringkasan: 'jalan pagi 20 menit ' });
+  assert.equal(b.id, a.id);
+  assert.equal(b.duplikat, true);
+  assert.equal(store.getLogRentang(jid, 7, '2026-12-20').length, 1);
+  store.close();
+});
+
+test('team hore: supporter yang menyebut kata "mulai" di kalimat tidak ikut terdaftar onboarding', async () => {
+  const store = buatDb(':memory:');
+  const memberJid = '628334@s.whatsapp.net';
+  const supJid = '628445@s.whatsapp.net';
+  store.updateUser(memberJid, { nama: 'Budi', status: 'AKTIF' });
+  const undangan = store.buatUndanganTeamHore(memberJid, { namaSupporter: 'Siti' });
+  store.aktivasiTeamHore(undangan.kode_undangan, supJid, 'Siti');
+
+  const agent = buatAgent({ store, llm: { panggilChat: async () => { throw new Error('tidak boleh panggil LLM'); } } });
+  const balasan = await agent.prosesPesan({ jid: supJid, teks: 'kok dia mulai males ya?' });
+  assert.match(balasan[0], /Team Hore/);
+  assert.equal(store.getUser(supJid), null);
+
+  const mulai = await agent.prosesPesan({ jid: supJid, teks: 'Mulai!', namaPengirim: 'Siti' });
+  assert.ok(mulai.length >= 1);
+  assert.equal(store.getUser(supJid).status, 'ONBOARDING');
+  store.close();
+});
+
 test('team hore: aktivasi kode, notif member, tolak diri sendiri, dan berhenti', async () => {
   const store = buatDb(':memory:');
   const memberJid = '628333@s.whatsapp.net';
