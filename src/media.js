@@ -14,7 +14,29 @@ function normalisasiKontenPesan(message) {
   if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
   if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
   if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
+  if (m.documentWithCaptionMessage?.message) m = m.documentWithCaptionMessage.message;
   return m;
+}
+
+/**
+ * Ambil teks pesan yang sedang dibalas (fitur reply/quote WA) agar AI tahu konteksnya.
+ */
+function ekstrakKutipan(rawMessage, maksKarakter = 200) {
+  const m = normalisasiKontenPesan(rawMessage);
+  if (!m) return '';
+  const konteks =
+    m.extendedTextMessage?.contextInfo ||
+    m.imageMessage?.contextInfo ||
+    m.audioMessage?.contextInfo ||
+    m.stickerMessage?.contextInfo ||
+    null;
+  const quoted = konteks?.quotedMessage;
+  if (!quoted) return '';
+  let teks = ekstrakTeksPesan(quoted);
+  if (!teks && quoted.audioMessage) teks = '[voice note]';
+  if (!teks && quoted.imageMessage) teks = '[foto]';
+  const satuBaris = String(teks || '').replace(/\s+/g, ' ').trim();
+  return satuBaris.length > maksKarakter ? `${satuBaris.slice(0, maksKarakter)}…` : satuBaris;
 }
 
 function ekstrakTeksPesan(rawMessage) {
@@ -50,6 +72,19 @@ function deteksiMedia(rawMessage) {
       caption: (m.imageMessage.caption || '').trim(),
     };
   }
+  if (m.stickerMessage) {
+    return { tipe: 'stiker', mimetype: m.stickerMessage.mimetype || 'image/webp', ukuran: 0, caption: '' };
+  }
+  if (m.documentMessage) {
+    const mimetype = m.documentMessage.mimetype || 'application/octet-stream';
+    return {
+      // Gambar yang dikirim sebagai dokumen (kualitas asli) tetap dibaca seperti foto
+      tipe: mimetype.startsWith('image/') ? 'foto' : 'dokumen',
+      mimetype,
+      ukuran: Number(m.documentMessage.fileLength) || 0,
+      caption: (m.documentMessage.caption || '').trim(),
+    };
+  }
   return null;
 }
 
@@ -63,17 +98,19 @@ function formatAudioDariMime(mimetype) {
 }
 
 function buatMediaHandler(llm, { downloader = downloadMediaMessage, maxBytes = config.chat.maxFileBytes } = {}) {
+  function errorTerlaluBesar() {
+    const err = new Error(`Ukuran file terlalu besar (maksimal ${Math.round(maxBytes / 1024 / 1024)} MB).`);
+    err.kode = 'FILE_TERLALU_BESAR';
+    return err;
+  }
+
   async function unduhBuffer(waMsg, info) {
-    if (info.ukuran && info.ukuran > maxBytes) {
-      throw new Error(`Ukuran file terlalu besar (maksimal ${Math.round(maxBytes / 1024 / 1024)} MB).`);
-    }
+    if (info.ukuran && info.ukuran > maxBytes) throw errorTerlaluBesar();
     const buffer = await downloader(waMsg, 'buffer', {});
     if (!buffer || buffer.length === 0) {
       throw new Error('Gagal mengunduh media dari WhatsApp.');
     }
-    if (buffer.length > maxBytes) {
-      throw new Error(`Ukuran file terlalu besar (maksimal ${Math.round(maxBytes / 1024 / 1024)} MB).`);
-    }
+    if (buffer.length > maxBytes) throw errorTerlaluBesar();
     return buffer;
   }
 
@@ -207,6 +244,7 @@ function buatMediaHandler(llm, { downloader = downloadMediaMessage, maxBytes = c
 module.exports = {
   normalisasiKontenPesan,
   ekstrakTeksPesan,
+  ekstrakKutipan,
   deteksiMedia,
   buatMediaHandler,
 };

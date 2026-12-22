@@ -5,9 +5,14 @@ const {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  jidNormalizedUser,
 } = require('@whiskeysockets/baileys');
 const config = require('./config');
-const { ekstrakTeksPesan, deteksiMedia } = require('./media');
+const { ekstrakTeksPesan, deteksiMedia, ekstrakKutipan } = require('./media');
+
+// WhatsApp menghapus indikator "mengetik" setelah beberapa detik, jadi perlu diperbarui selama AI berpikir
+const INTERVAL_MENGETIK_MS = 8000;
+const PESAN_GAGAL_UMUM = 'Maaf, ada kendala waktu memproses pesanmu barusan. Coba kirim ulang sebentar lagi ya.';
 
 function buatLoggerSenyap() {
   const noop = () => {};
@@ -16,127 +21,207 @@ function buatLoggerSenyap() {
   return logger;
 }
 
-function jidDiizinkan(jid) {
-  if (!config.whitelistJids || config.whitelistJids.length === 0) return true;
-  const nomor = jid.split('@')[0];
-  return config.whitelistJids.some((w) => w === jid || w.replace(/\D/g, '') === nomor);
+/**
+ * Tentukan JID identitas user yang stabil.
+ * Baileys v7 bisa mengirim remoteJid berformat LID (@lid). Kalau nomor aslinya tersedia di remoteJidAlt,
+ * pakai nomor itu agar profil user tidak terpecah dua dan link wa.me / whitelist nomor tetap cocok.
+ * Mengembalikan null untuk grup, status, broadcast, dan channel.
+ */
+function tentukanJidIdentitas(key = {}) {
+  const utama = String(key.remoteJid || '');
+  if (!utama || utama.endsWith('@g.us') || utama.endsWith('@broadcast') || utama.endsWith('@newsletter')) return null;
+  const alt = String(key.remoteJidAlt || '');
+  const pilih = utama.endsWith('@lid') && alt.endsWith('@s.whatsapp.net') ? alt : utama;
+  return jidNormalizedUser(pilih);
+}
+
+function jidDiizinkan(jidIdentitas, key = {}, whitelist = config.whitelistJids) {
+  if (!whitelist || whitelist.length === 0) return true;
+  const kandidat = [jidIdentitas, key.remoteJid, key.remoteJidAlt].filter(Boolean);
+  return whitelist.some((w) => {
+    const nomorW = w.replace(/\D/g, '');
+    return kandidat.some((j) => w === j || (nomorW && j.split('@')[0].split(':')[0] === nomorW));
+  });
 }
 
 function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
   let sock = null;
   let sedangTutup = false;
 
-  // Buffer debounce pesan beruntun per JID
+  /**
+   * Antrean per JID identitas:
+   * - bagian: Promise konten berurutan (VN/foto diproses paralel, tapi urutannya tetap)
+   * - sedangProses: true selama AI memproses; pesan baru ditampung lalu diproses setelahnya (tidak paralel)
+   */
   const antrean = new Map();
+
+  function ambilAntrean(jid) {
+    if (!antrean.has(jid)) {
+      antrean.set(jid, { bagian: [], kunci: [], namaPengirim: null, balasKe: jid, timer: null, sedangProses: false });
+    }
+    return antrean.get(jid);
+  }
 
   async function kirimPesan(jid, teks) {
     if (!sock) throw new Error('Koneksi WhatsApp belum siap.');
     await sock.sendMessage(jid, { text: teks });
   }
 
-  async function setMengetik(jid, aktif) {
+  async function setPresence(jid, status) {
     if (!sock) return;
     try {
-      await sock.sendPresenceUpdate(aktif ? 'composing' : 'paused', jid);
+      await sock.sendPresenceUpdate(status, jid);
     } catch {
       // abaikan error presence
     }
   }
 
-  function jadwalkanProsesAntrean(jid) {
-    const item = antrean.get(jid);
-    if (!item) return;
-    if (item.timer) clearTimeout(item.timer);
+  function mulaiMengetik(jid) {
+    setPresence(jid, 'composing');
+    const interval = setInterval(() => setPresence(jid, 'composing'), INTERVAL_MENGETIK_MS);
+    return () => {
+      clearInterval(interval);
+      setPresence(jid, 'paused');
+    };
+  }
 
-    item.timer = setTimeout(async () => {
-      const paket = antrean.get(jid);
-      antrean.delete(jid);
-      if (!paket || paket.bagian.length === 0) return;
+  async function tandaiDibaca(kunci) {
+    if (!sock || kunci.length === 0) return;
+    try {
+      await sock.readMessages(kunci);
+    } catch {
+      // abaikan error read receipt
+    }
+  }
 
-      const teksGabungan = paket.bagian.join('\n\n').trim();
-      if (!teksGabungan) return;
-
-      await setMengetik(jid, true);
-      try {
-        const balasan = await onPesanSiap({
-          jid,
-          teks: teksGabungan,
-          namaPengirim: paket.namaPengirim,
-          sumber: paket.sumber,
-        });
-        const daftarPesan = (balasan || []).filter(Boolean);
-        for (let i = 0; i < daftarPesan.length; i++) {
-          if (i > 0) {
-            await setMengetik(jid, true);
-            const jedaKetik = Math.min(1300, Math.max(650, daftarPesan[i].length * 8));
-            await new Promise((r) => setTimeout(r, jedaKetik));
-          }
-          await kirimPesan(jid, daftarPesan[i]);
-        }
-      } catch (err) {
-        console.error(`❌ Gagal memproses pesan dari ${jid}:`, err.message);
-        try {
-          await kirimPesan(jid, 'Maaf, terjadi kendala saat memproses pesanmu. Coba kirim ulang sebentar lagi ya.');
-        } catch {
-          // abaikan
-        }
-      } finally {
-        await setMengetik(jid, false);
+  async function kirimBeruntun(jid, daftarPesan) {
+    const pesan = (daftarPesan || []).filter(Boolean);
+    for (let i = 0; i < pesan.length; i++) {
+      if (i > 0) {
+        await setPresence(jid, 'composing');
+        const jedaKetik = Math.min(1300, Math.max(650, pesan[i].length * 8));
+        await new Promise((r) => setTimeout(r, jedaKetik));
       }
-    }, config.chat.jedaBalasMs);
+      await kirimPesan(jid, pesan[i]);
+    }
+  }
+
+  function pesanGagalMedia(tipe, err) {
+    if (err?.kode === 'FILE_TERLALU_BESAR') {
+      return `Filenya kebesaran buat aku buka (maksimal ${Math.round(config.chat.maxFileBytes / 1024 / 1024)} MB). Coba kirim versi yang lebih kecil ya.`;
+    }
+    if (tipe === 'voice') return 'Maaf, voice note barusan nggak kebaca di aku. Boleh coba kirim ulang, atau ketik aja?';
+    return 'Maaf, foto barusan nggak kebaca di aku. Boleh coba kirim ulang dengan lebih jelas?';
+  }
+
+  /**
+   * Ubah satu pesan WA menjadi konten teks siap proses. Mengembalikan null jika gagal (pesan maaf sudah dikirim).
+   */
+  async function siapkanKonten(msg, balasKe, teks, infoMedia, kutipan) {
+    const awalan = kutipan ? `[Membalas pesan: "${kutipan}"]\n` : '';
+    if (!infoMedia) return { konten: `${awalan}${teks}`, sumber: 'teks' };
+
+    if (infoMedia.tipe === 'stiker') {
+      return { konten: `${awalan}[User mengirim stiker]`, sumber: 'teks' };
+    }
+    if (infoMedia.tipe === 'dokumen') {
+      await kirimPesan(balasKe, 'Maaf, aku belum bisa buka file dokumen kayak PDF. Kalau isinya hasil lab atau resep, coba kirim sebagai foto atau screenshot ya.');
+      return null;
+    }
+
+    try {
+      const buffer = await mediaHandler.unduhBuffer(msg, infoMedia);
+      if (infoMedia.tipe === 'voice') {
+        const transkrip = await mediaHandler.transkripVoiceNote(buffer, infoMedia.mimetype);
+        return { konten: `${awalan}[Voice Note ditranskrip]: ${transkrip}`, sumber: 'voice' };
+      }
+      const hasilFoto = await mediaHandler.bacaFotoKesehatan(buffer, infoMedia.mimetype, infoMedia.caption);
+      return {
+        konten: [
+          `${awalan}${infoMedia.caption ? `[User mengirim foto dengan caption: "${infoMedia.caption}"]` : '[User mengirim foto]'}`,
+          `Hasil analisis foto:\n${hasilFoto}`,
+        ].join('\n'),
+        sumber: 'foto',
+      };
+    } catch (err) {
+      console.error(`❌ Gagal proses media (${infoMedia.tipe}) dari ${balasKe}:`, err.message);
+      try {
+        await kirimPesan(balasKe, pesanGagalMedia(infoMedia.tipe, err));
+      } catch {
+        // abaikan
+      }
+      return null;
+    }
+  }
+
+  function jadwalkanProses(jid) {
+    const item = antrean.get(jid);
+    if (!item || item.sedangProses) return;
+    if (item.timer) clearTimeout(item.timer);
+    item.timer = setTimeout(() => prosesAntrean(jid), config.chat.jedaBalasMs);
+  }
+
+  async function prosesAntrean(jid) {
+    const item = antrean.get(jid);
+    if (!item || item.sedangProses) return;
+    item.timer = null;
+    const daftarBagian = item.bagian.splice(0);
+    const kunci = item.kunci.splice(0);
+    if (daftarBagian.length === 0) {
+      antrean.delete(jid);
+      return;
+    }
+
+    item.sedangProses = true;
+    const hentikanMengetik = mulaiMengetik(item.balasKe);
+    try {
+      await tandaiDibaca(kunci);
+      const hasil = (await Promise.all(daftarBagian)).filter(Boolean);
+      if (hasil.length > 0) {
+        const teksGabungan = hasil.map((h) => h.konten).join('\n\n').trim();
+        const sumber = hasil.find((h) => h.sumber !== 'teks')?.sumber || 'teks';
+        const balasan = await onPesanSiap({ jid, teks: teksGabungan, namaPengirim: item.namaPengirim, sumber });
+        await kirimBeruntun(item.balasKe, balasan);
+      }
+    } catch (err) {
+      console.error(`❌ Gagal memproses pesan dari ${jid}:`, err.message);
+      try {
+        await kirimPesan(item.balasKe, PESAN_GAGAL_UMUM);
+      } catch {
+        // abaikan
+      }
+    } finally {
+      hentikanMengetik();
+      item.sedangProses = false;
+      // Pesan yang masuk selama AI memproses langsung diproses berikutnya (berurutan, bukan paralel)
+      if (item.bagian.length > 0) {
+        jadwalkanProses(jid);
+      } else if (!item.timer) {
+        antrean.delete(jid);
+      }
+    }
   }
 
   async function tanganiPesanMasuk(msg) {
     if (!msg.message || msg.key.fromMe) return;
 
-    const jid = msg.key.remoteJid;
-    // MVP: Full 1-on-1 saja (abaikan grup dan status)
-    if (!jid || jid.endsWith('@g.us') || jid === 'status@broadcast') return;
-    if (!jidDiizinkan(jid)) return;
+    // MVP: full 1-on-1 saja (abaikan grup, status, broadcast, channel)
+    const jid = tentukanJidIdentitas(msg.key);
+    if (!jid) return;
+    if (!jidDiizinkan(jid, msg.key)) return;
 
-    const namaPengirim = msg.pushName || null;
     const teks = ekstrakTeksPesan(msg.message);
     const infoMedia = deteksiMedia(msg.message);
-
     if (!teks && !infoMedia) return;
 
-    let kontenSiap = teks;
-    let sumber = 'teks';
+    const item = ambilAntrean(jid);
+    if (msg.pushName) item.namaPengirim = msg.pushName;
+    item.balasKe = msg.key.remoteJid || jid;
+    item.kunci.push(msg.key);
 
-    if (infoMedia) {
-      await setMengetik(jid, true);
-      try {
-        const buffer = await mediaHandler.unduhBuffer(msg, infoMedia);
-
-        if (infoMedia.tipe === 'voice') {
-          sumber = 'voice';
-          const transkrip = await mediaHandler.transkripVoiceNote(buffer, infoMedia.mimetype);
-          kontenSiap = `[Voice Note ditranskrip]: ${transkrip}`;
-        } else if (infoMedia.tipe === 'foto') {
-          sumber = 'foto';
-          const hasilFoto = await mediaHandler.bacaFotoKesehatan(buffer, infoMedia.mimetype, infoMedia.caption);
-          kontenSiap = [
-            infoMedia.caption ? `[User mengirim foto dengan caption: "${infoMedia.caption}"]` : '[User mengirim foto]',
-            `Hasil analisis foto:\n${hasilFoto}`,
-          ].join('\n');
-        }
-      } catch (err) {
-        console.error(`❌ Gagal proses media (${infoMedia.tipe}) dari ${jid}:`, err.message);
-        await setMengetik(jid, false);
-        await kirimPesan(jid, `Maaf, aku gagal membaca ${infoMedia.tipe === 'voice' ? 'voice note' : 'foto'} barusan (${err.message}). Boleh coba kirim ulang?`);
-        return;
-      }
-    }
-
-    if (!antrean.has(jid)) {
-      antrean.set(jid, { bagian: [], namaPengirim, sumber, timer: null });
-    }
-    const paket = antrean.get(jid);
-    paket.bagian.push(kontenSiap);
-    if (namaPengirim) paket.namaPengirim = namaPengirim;
-    if (sumber !== 'teks') paket.sumber = sumber;
-
-    jadwalkanProsesAntrean(jid);
+    if (infoMedia && infoMedia.tipe !== 'stiker') setPresence(item.balasKe, 'composing');
+    item.bagian.push(siapkanKonten(msg, item.balasKe, teks, infoMedia, ekstrakKutipan(msg.message)));
+    jadwalkanProses(jid);
   }
 
   async function hubungkan() {
@@ -178,7 +263,11 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
       if (type !== 'notify') return;
       for (const msg of messages) {
-        await tanganiPesanMasuk(msg);
+        try {
+          await tanganiPesanMasuk(msg);
+        } catch (err) {
+          console.error('❌ Gagal menangani pesan masuk:', err.message);
+        }
       }
     });
   }
@@ -202,7 +291,14 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
     hubungkan,
     kirimPesan,
     tutup,
+    // Diekspos untuk pengujian antrean tanpa koneksi WA sungguhan
+    _uji: {
+      tanganiPesanMasuk,
+      pasangSocket: (s) => {
+        sock = s;
+      },
+    },
   };
 }
 
-module.exports = { buatKoneksiWa };
+module.exports = { buatKoneksiWa, tentukanJidIdentitas, jidDiizinkan };
