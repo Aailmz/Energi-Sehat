@@ -190,6 +190,34 @@ function cocokHari(hariPola, namaHari) {
   return pola.split(',').includes(hari);
 }
 
+const NAMA_HARI_TAMPIL = {
+  senin: 'Senin', selasa: 'Selasa', rabu: 'Rabu', kamis: 'Kamis', jumat: 'Jumat', sabtu: 'Sabtu', minggu: 'Minggu',
+};
+const NAMA_BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+/**
+ * Pola hari baku -> teks yang enak dibaca user, misal "senin,rabu" -> "Senin & Rabu".
+ */
+function hariPolaKeTeks(hariPola) {
+  const pola = normalisasiHariPola(hariPola);
+  if (pola === 'setiap_hari') return 'tiap hari';
+  if (pola === 'hari_kerja') return 'Senin-Jumat';
+  if (pola === 'akhir_pekan') return 'Sabtu & Minggu';
+  if (!pola) return String(hariPola || '');
+  const nama = pola.split(',').map((h) => NAMA_HARI_TAMPIL[h] || h);
+  return nama.length > 1 ? `${nama.slice(0, -1).join(', ')} & ${nama.at(-1)}` : nama[0];
+}
+
+/**
+ * "2026-12-25" -> "25 Des 2026" (tahun disembunyikan kalau sama dengan tahun ini).
+ */
+function formatTanggalTampil(tanggal, tahunIni = tanggalHariIniISO().slice(0, 4)) {
+  const [y, m, d] = String(tanggal || '').split('-').map(Number);
+  if (!y || !m || !d) return String(tanggal || '');
+  const teks = `${d} ${NAMA_BULAN[m - 1]}`;
+  return String(y) === tahunIni ? teks : `${teks} ${y}`;
+}
+
 module.exports = {
   ZONA_WAKTU,
   DAFTAR_HARI,
@@ -203,4 +231,6 @@ module.exports = {
   normalisasiJam,
   normalisasiHariPola,
   cocokHari,
+  hariPolaKeTeks,
+  formatTanggalTampil,
 };

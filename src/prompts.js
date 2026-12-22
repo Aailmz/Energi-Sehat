@@ -1,5 +1,6 @@
 const config = require('./config');
-const { formatWaktuWIB } = require('./waktu');
+const { formatWaktuWIB, formatTanggalTampil } = require('./waktu');
+const { sedangJeda, JEDA_TANPA_BATAS } = require('./db');
 
 // Satu sumber kebenaran untuk identitas & karakter pendamping, dipakai di semua prompt.
 const PERSONA = [
@@ -97,13 +98,21 @@ function ringkasStateGrillMe(user) {
   return bagian.join('\n');
 }
 
+function barisStatusJeda(user) {
+  if (!sedangJeda(user)) return null;
+  const sampai =
+    user.jeda_sampai === JEDA_TANPA_BATAS ? 'tanpa batas waktu, sampai user bilang lanjut' : `sampai ${formatTanggalTampil(user.jeda_sampai)} (inklusif)`;
+  return `PENDAMPINGAN: SEDANG JEDA ${sampai}. Pengingat, check-in, rekap mingguan, dan kabar ke Team Hore dimatikan sementara.`;
+}
+
 function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
   const bagian = [
     `WAKTU SEKARANG: ${formatWaktuWIB()}`,
     ...barisIdentitas(user),
     `STATUS: ${user.status}`,
+    barisStatusJeda(user),
     `GAYA BAHASA PILIHAN USER: ${user.gaya_bahasa}`,
-  ];
+  ].filter(Boolean);
 
   const profilBersih = profilTanpaFlag(user.profil);
   delete profilBersih.nama_wa;
@@ -127,7 +136,7 @@ function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
   if (logs7Hari && logs7Hari.length > 0) {
     const teksLog = logs7Hari
       .slice(0, 15)
-      .map((l) => `- ${l.tanggal} [${l.kategori}] ${l.ringkasan}${l.data && Object.keys(l.data).length ? ` (${JSON.stringify(l.data)})` : ''}`)
+      .map((l) => `- [ID ${l.id}] ${l.tanggal} [${l.kategori}] ${l.ringkasan}${l.data && Object.keys(l.data).length ? ` (${JSON.stringify(l.data)})` : ''}`)
       .join('\n');
     bagian.push(`LOG 7 HARI TERAKHIR:\n${teksLog}`);
   } else {
@@ -249,7 +258,8 @@ function buatPromptOnboarding(user) {
     '- Kalau info penting belum ada (jenis kelamin, kondisi fisik/cedera/riwayat penyakit), tanyakan dulu dengan santai satu per satu sebelum menyimpan rencana.',
     '- Setelah user tertarik dengan aktivitasnya, baru tawarkan santai bahwa kamu bisa mengingatkan lewat WA biar nggak gampang lupa, lalu tanya enaknya jam berapa dan hari apa saja.',
     '- Jangan simpan kalau user masih ragu ("mungkin", "kayaknya"). Panggil `simpan_plan_user` HANYA setelah user jelas setuju, dan isi lengkap `kondisi_fisik_dan_cedera`, `detail_program`, `kebiasaan_pendukung`, `catatan_keamanan`, dan `daftar_jadwal`.',
-    '- Setelah `simpan_plan_user` berhasil, tawarkan santai fitur *Team Hore*: ajak 1 orang terdekat untuk ikut menyemangati kalau nanti mulai kendor. Tidak wajib.',
+    '- Setelah `simpan_plan_user` berhasil, kartu ringkasan rencana otomatis terkirim tepat sebelum balasanmu. Jangan tulis ulang rencana atau jadwalnya; cukup konfirmasi singkat dengan hangat.',
+    '- Lalu tawarkan santai fitur *Team Hore*: ajak 1 orang terdekat untuk ikut menyemangati kalau nanti mulai kendor. Tidak wajib.',
     '- Panjang balasan: boleh sampai 3 bubble pendek saat menjelaskan rencana; selebihnya tetap ringkas.',
     '',
     ATURAN_UMUM_WA,
@@ -326,8 +336,14 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
     '- Foto makanan: sampaikan ringkasan estimasi kalorinya dengan jelas plus 1 saran ringan yang membangun, lalu catat.',
     '- Kalau user sakit, lembur, atau izin hari ini: tanggapi dengan peduli tanpa menghakimi, catat dengan kategori "izin".',
     '- Kalau user mau ubah jam pengingat, tambah/hapus rutinitas, ubah rencana, ubah gaya bahasa, atau undang/hapus Team Hore: panggil tool yang sesuai.',
+    '- Kalau user bilang laporannya salah atau dobel (misal angka tensi keliru, salah tanggal), koreksi pakai `ubah_log` atau hapus pakai `hapus_log` dengan ID dari LOG. Jangan mencatat ulang sebagai log baru.',
+    '- Kalau user minta rehat dari pengingat (sakit, mudik, liburan, sibuk berat), panggil `jeda_pendampingan` tanpa membujuknya untuk tetap lanjut. Kalau dia bilang mau lanjut, panggil `lanjutkan_pendampingan`.',
+    '- Kalau user mau menghapus semua datanya, minta dia mengetik *hapus data* (nanti ada konfirmasi). Jangan pernah mengaku sudah menghapus data.',
     '- Kalau user bertanya progresnya: panggil `lihat_progres` atau rujuk data di STATE. Jangan mengarang angka.',
     '- Pertanyaan kesehatan di luar rencana tetap dijawab (ikuti aturan kesehatan di bawah).',
+    ...(sedangJeda(user)
+      ? ['- User sedang JEDA. Hormati itu: jangan menagih laporan atau target. Kalau dia mulai lapor aktivitas lagi, tanya santai apakah pengingatnya mau dinyalakan lagi.']
+      : []),
     '',
     ...bagianProgressiveProfiling(user, opsi),
     '',

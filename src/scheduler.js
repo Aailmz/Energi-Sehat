@@ -10,6 +10,7 @@ const {
 } = require('./waktu');
 const { buatPromptPengingat, buatPromptEvaluasiMingguan } = require('./prompts');
 const { rapikanJawaban } = require('./agent');
+const { sedangJeda } = require('./db');
 
 function buatScheduler({ store, llm, kirimPesan }) {
   async function generatePesanPengingat(user, jadwal) {
@@ -48,7 +49,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
       if (!cocokHari(j.hari_pola, hari)) continue;
 
       const user = store.getUser(j.user_jid);
-      if (!user || user.status !== 'AKTIF') continue;
+      if (!user || user.status !== 'AKTIF' || sedangJeda(user, tgl)) continue;
 
       const pesan = await generatePesanPengingat(user, j);
       try {
@@ -79,8 +80,14 @@ function buatScheduler({ store, llm, kirimPesan }) {
         if (jedaAlert < config.teamHore.cooldownAlertHari) continue;
       }
 
+      // Member yang sedang jeda tidak dianggap kendor; hitungan dimulai lagi setelah jeda berakhir
+      if (sedangJeda({ jeda_sampai: rel.member_jeda_sampai }, tglHariIni)) continue;
+
       const tglLogTerakhir = store.getTanggalLogTerakhir(rel.member_jid);
-      const tglAcuan = tglLogTerakhir || tanggalISO(new Date(rel.member_dibuat_pada));
+      const tglAcuan = [tglLogTerakhir || tanggalISO(new Date(rel.member_dibuat_pada)), rel.member_jeda_sampai]
+        .filter(Boolean)
+        .sort()
+        .pop();
       const hariKosong = selisihHariISO(tglAcuan, tglHariIni);
       const batas = rel.batas_hari_kendor || config.teamHore.batasHariKendor;
 
@@ -119,7 +126,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
 
     const users = store.listUserAktif();
     for (const user of users) {
-      if (user.terakhir_rekap_mingguan === tglHariIni) continue;
+      if (user.terakhir_rekap_mingguan === tglHariIni || sedangJeda(user, tglHariIni)) continue;
 
       const ringkasan = store.hitungRingkasanKonsistensi(user.jid, 7, tglHariIni);
       const logs = store.getLogRentang(user.jid, 7, tglHariIni);
@@ -158,6 +165,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
     const relasiList = store.listRelasiTeamHoreAktif();
     for (const rel of relasiList) {
       if (rel.terakhir_update_mingguan === tglHariIni) continue;
+      if (sedangJeda({ jeda_sampai: rel.member_jeda_sampai }, tglHariIni)) continue;
       const ringkasan = store.hitungRingkasanKonsistensi(rel.member_jid, 7, tglHariIni);
       const namaMember = rel.member_nama || 'temanmu';
       const namaSup = rel.nama_supporter || 'Team Hore';

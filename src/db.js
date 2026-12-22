@@ -4,7 +4,16 @@ const path = require('path');
 const crypto = require('crypto');
 const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam, normalisasiHariPola } = require('./waktu');
 
-const VERSI_SKEMA = 1;
+const VERSI_SKEMA = 2;
+
+// Kolom yang ditambahkan setelah skema awal (v2: jeda pendampingan)
+const KOLOM_TAMBAHAN = [{ tabel: 'users', kolom: 'jeda_sampai', tipe: 'TEXT' }];
+
+// Kolom users yang bisa diubah langsung lewat updateUser (whitelist, aman dari injeksi nama kolom)
+const KOLOM_USER_SEDERHANA = ['nama', 'status', 'gaya_bahasa', 'terakhir_interaksi', 'terakhir_rekap_mingguan', 'jeda_sampai'];
+
+// Penanda jeda tanpa batas waktu (berhenti sampai user minta lanjut)
+const JEDA_TANPA_BATAS = '9999-12-31';
 const GAYA_BAHASA_DEFAULT = 'Santai, hangat, sabar, dan suportif seperti teman yang paham kesehatan. Bahasa obrolan WA sehari-hari yang sopan, tidak baku, dan tidak menggurui (bukan bahasa buku/artikel atau "Anda").';
 
 function parseJsonAman(str, fallback = null) {
@@ -119,6 +128,12 @@ function buatDb(lokasiDb) {
     CREATE INDEX IF NOT EXISTS idx_history_jid ON chat_history(jid, id);
   `);
 
+  // Migrasi aditif: tambahkan kolom baru ke DB lama tanpa menyentuh data yang ada
+  for (const { tabel, kolom, tipe } of KOLOM_TAMBAHAN) {
+    const sudahAda = db.prepare(`PRAGMA table_info(${tabel})`).all().some((c) => c.name === kolom);
+    if (!sudahAda) db.exec(`ALTER TABLE ${tabel} ADD COLUMN ${kolom} ${tipe}`);
+  }
+
   if (versiLama < VERSI_SKEMA) {
     db.pragma(`user_version = ${VERSI_SKEMA}`);
   }
@@ -152,32 +167,33 @@ function buatDb(lokasiDb) {
 
   function updateUser(jid, fields) {
     const user = pastikanUser(jid);
-    const sekarang = new Date().toISOString();
-    const nama = fields.nama !== undefined ? fields.nama : user.nama;
-    const status = fields.status !== undefined ? fields.status : user.status;
-    const gayaBahasa = fields.gaya_bahasa !== undefined ? fields.gaya_bahasa : user.gaya_bahasa;
-    const profilJson =
-      fields.profil !== undefined
-        ? JSON.stringify({ ...user.profil, ...fields.profil })
-        : user.profil_json;
-    const planJson =
-      fields.plan !== undefined
-        ? JSON.stringify(fields.plan)
-        : user.plan_json;
-    const terakhirInteraksi =
-      fields.terakhir_interaksi !== undefined ? fields.terakhir_interaksi : user.terakhir_interaksi;
-    const terakhirRekap =
-      fields.terakhir_rekap_mingguan !== undefined
-        ? fields.terakhir_rekap_mingguan
-        : user.terakhir_rekap_mingguan;
+    const set = { diperbarui_pada: new Date().toISOString() };
+    for (const kolom of KOLOM_USER_SEDERHANA) {
+      if (fields[kolom] !== undefined) set[kolom] = fields[kolom];
+    }
+    if (fields.profil !== undefined) set.profil_json = JSON.stringify({ ...user.profil, ...fields.profil });
+    if (fields.plan !== undefined) set.plan_json = JSON.stringify(fields.plan);
 
-    db.prepare(`
-      UPDATE users
-      SET nama = ?, status = ?, gaya_bahasa = ?, profil_json = ?, plan_json = ?,
-          diperbarui_pada = ?, terakhir_interaksi = ?, terakhir_rekap_mingguan = ?
-      WHERE jid = ?
-    `).run(nama, status, gayaBahasa, profilJson, planJson, sekarang, terakhirInteraksi, terakhirRekap, jid);
+    const kolomDiubah = Object.keys(set);
+    db.prepare(`UPDATE users SET ${kolomDiubah.map((k) => `${k} = ?`).join(', ')} WHERE jid = ?`).run(
+      ...kolomDiubah.map((k) => set[k]),
+      jid,
+    );
     return getUser(jid);
+  }
+
+  /**
+   * Jeda pengingat & sapaan otomatis sampai tanggal tertentu (inklusif). Tanpa tanggal = sampai user minta lanjut.
+   */
+  function jedaPendampingan(jid, sampaiTanggal = JEDA_TANPA_BATAS) {
+    return updateUser(jid, { jeda_sampai: sampaiTanggal });
+  }
+
+  /**
+   * Akhiri jeda. jeda_sampai diisi kemarin (bukan dikosongkan) supaya hitungan "kendor" dimulai dari sekarang.
+   */
+  function lanjutkanPendampingan(jid) {
+    return updateUser(jid, { jeda_sampai: tanggalMundurISO(1) });
   }
 
   function sentuhInteraksi(jid, tanggal = tanggalHariIniISO()) {
@@ -257,9 +273,10 @@ function buatDb(lokasiDb) {
       JOIN users u ON u.jid = j.user_jid
       WHERE j.aktif = 1
         AND u.status = 'AKTIF'
+        AND (u.jeda_sampai IS NULL OR u.jeda_sampai < ?)
         AND j.jam_wib = ?
         AND (j.terakhir_terkirim IS NULL OR j.terakhir_terkirim != ?)
-    `).all(jamWib, tanggalHariIni);
+    `).all(tanggalHariIni, jamWib, tanggalHariIni);
   }
 
   function tandaiJadwalTerkirim(jadwalId, tanggalHariIni) {
@@ -304,6 +321,37 @@ function buatDb(lokasiDb) {
     const row = db.prepare('SELECT * FROM log_harian WHERE id = ?').get(id);
     if (!row) return null;
     return { ...row, data: parseJsonAman(row.data_json, {}) };
+  }
+
+  /**
+   * Hapus satu log milik user (dicek kepemilikannya). Mengembalikan log yang terhapus, atau null.
+   */
+  function hapusLog(userJid, logId) {
+    const log = getLogById(logId);
+    if (log?.user_jid !== userJid) return null;
+    db.prepare('DELETE FROM log_harian WHERE id = ? AND user_jid = ?').run(logId, userJid);
+    return log;
+  }
+
+  /**
+   * Koreksi satu log milik user. Field yang tidak dikirim tetap; data di-merge.
+   */
+  function ubahLog(userJid, logId, { tanggal, kategori, ringkasan, data } = {}) {
+    const log = getLogById(logId);
+    if (log?.user_jid !== userJid) return null;
+    const ringkasanBaru = ringkasan !== undefined ? String(ringkasan).trim() : log.ringkasan;
+    db.prepare(`
+      UPDATE log_harian SET tanggal = ?, kategori = ?, ringkasan = ?, data_json = ?
+      WHERE id = ? AND user_jid = ?
+    `).run(
+      tanggal || log.tanggal,
+      kategori ? String(kategori).toLowerCase().trim() : log.kategori,
+      ringkasanBaru || log.ringkasan,
+      JSON.stringify({ ...log.data, ...(data || {}) }),
+      logId,
+      userJid,
+    );
+    return getLogById(logId);
   }
 
   function getLogRentang(userJid, jumlahHari = 7, sampaiTanggal = tanggalHariIniISO()) {
@@ -400,7 +448,8 @@ function buatDb(lokasiDb) {
 
   function listRelasiTeamHoreAktif() {
     return db.prepare(`
-      SELECT th.*, u.nama AS member_nama, u.status AS member_status, u.dibuat_pada AS member_dibuat_pada
+      SELECT th.*, u.nama AS member_nama, u.status AS member_status, u.dibuat_pada AS member_dibuat_pada,
+             u.jeda_sampai AS member_jeda_sampai
       FROM team_hore th
       JOIN users u ON u.jid = th.member_jid
       WHERE th.status = 'AKTIF' AND u.status = 'AKTIF' AND th.supporter_jid IS NOT NULL
@@ -458,6 +507,8 @@ function buatDb(lokasiDb) {
     getUser,
     pastikanUser,
     updateUser,
+    jedaPendampingan,
+    lanjutkanPendampingan,
     sentuhInteraksi,
     listUserAktif,
     getJadwalUser,
@@ -468,6 +519,8 @@ function buatDb(lokasiDb) {
     tandaiJadwalTerkirim,
     catatLogHarian,
     getLogById,
+    hapusLog,
+    ubahLog,
     getLogRentang,
     getTanggalLogTerakhir,
     hitungRingkasanKonsistensi,
@@ -486,4 +539,11 @@ function buatDb(lokasiDb) {
   };
 }
 
-module.exports = { buatDb, buatKodeUndangan, GAYA_BAHASA_DEFAULT };
+/**
+ * True kalau user sedang menjeda pendampingan pada tanggal tersebut (jeda_sampai inklusif).
+ */
+function sedangJeda(user, tanggal = tanggalHariIniISO()) {
+  return Boolean(user?.jeda_sampai && user.jeda_sampai >= tanggal);
+}
+
+module.exports = { buatDb, buatKodeUndangan, sedangJeda, GAYA_BAHASA_DEFAULT, JEDA_TANPA_BATAS };

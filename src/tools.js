@@ -1,5 +1,7 @@
 const config = require('./config');
-const { tanggalHariIniISO, normalisasiJam, normalisasiHariPola } = require('./waktu');
+const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam, normalisasiHariPola } = require('./waktu');
+const { sedangJeda, JEDA_TANPA_BATAS } = require('./db');
+const { buatKartuRencana } = require('./kartu');
 
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
@@ -179,6 +181,32 @@ const PROPS_PROFIL_USER = {
   },
 };
 
+const SCHEMA_DETAIL_PROGRAM = {
+  type: 'object',
+  description: 'Detail operasional program yang konkret sesuai target user (olahraga, berhenti rokok, pola makan/BB, kontrol tensi/gula, atau tidur).',
+  properties: {
+    fokus_utama: { type: 'string', description: 'Fokus utama, misal "Latihan duduk low-impact", "Berhenti merokok bertahap", "Kontrol tensi & pola makan", atau "Perbaiki jam tidur".' },
+    takaran_dan_langkah: { type: 'string', description: 'Takaran spesifik: durasi/jarak/repetisi (olahraga), target pengurangan batang/hari (rokok), porsi/aturan makan (BB/gula/tensi), atau jam tidur target.' },
+    teknik_dan_panduan: { type: 'string', description: 'Panduan praktis: pemanasan/postur/intensitas (olahraga), trik atasi craving 5 menit (rokok), cara ukur tensi/gula yang benar, substitusi makan, atau rutinitas sebelum tidur.' },
+    plan_b: { type: 'string', description: 'Alternatif konkret saat hujan, capek, stres berat, lapar tengah malam, atau diajak nongkrong merokok.' },
+  },
+};
+
+const SCHEMA_KEBIASAAN_PENDUKUNG = {
+  type: 'array',
+  items: { type: 'string' },
+  description: 'Kebiasaan pendukung konkret (misal minum air, pola tidur, porsi makan/minum manis).',
+};
+
+const SCHEMA_CATATAN_KEAMANAN = {
+  type: 'string',
+  description: 'Hal yang harus dihindari atau tanda harus berhenti berdasarkan kondisi fisik/cedera user.',
+};
+
+const KATEGORI_LOG = ['olahraga', 'makanan', 'tensi', 'gula_darah', 'berat_badan', 'rokok', 'tidur', 'air', 'checkin', 'izin', 'lainnya'];
+const POLA_TANGGAL_ISO = /^\d{4}-\d{2}-\d{2}$/;
+const MAKS_HARI_JEDA = 90;
+
 const TOOLS_ONBOARDING = [
   fn(
     'simpan_profil_sementara',
@@ -198,25 +226,9 @@ const TOOLS_ONBOARDING = [
         description: 'Ringkasan kondisi fisik, cedera, atau pantangan gerak user (wajib diisi jika belum disimpan lewat simpan_profil_sementara).',
       },
       ringkasan_plan: { type: 'string', description: 'Ringkasan padat rencana kebiasaan harian user.' },
-      detail_program: {
-        type: 'object',
-        description: 'Detail operasional program yang konkret sesuai target user (olahraga, berhenti rokok, pola makan/BB, kontrol tensi/gula, atau tidur).',
-        properties: {
-          fokus_utama: { type: 'string', description: 'Fokus utama, misal "Latihan duduk low-impact", "Berhenti merokok bertahap", "Kontrol tensi & pola makan", atau "Perbaiki jam tidur".' },
-          takaran_dan_langkah: { type: 'string', description: 'Takaran spesifik: durasi/jarak/repetisi (olahraga), target pengurangan batang/hari (rokok), porsi/aturan makan (BB/gula/tensi), atau jam tidur target.' },
-          teknik_dan_panduan: { type: 'string', description: 'Panduan praktis: pemanasan/postur/intensitas (olahraga), trik atasi craving 5 menit (rokok), cara ukur tensi/gula yang benar, substitusi makan, atau rutinitas sebelum tidur.' },
-          plan_b: { type: 'string', description: 'Alternatif konkret saat hujan, capek, stres berat, lapar tengah malam, atau diajak nongkrong merokok.' },
-        },
-      },
-      kebiasaan_pendukung: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Kebiasaan pendukung konkret (misal minum air, pola tidur, porsi makan/minum manis).',
-      },
-      catatan_keamanan: {
-        type: 'string',
-        description: 'Hal yang harus dihindari atau tanda harus berhenti berdasarkan kondisi fisik/cedera user.',
-      },
+      detail_program: SCHEMA_DETAIL_PROGRAM,
+      kebiasaan_pendukung: SCHEMA_KEBIASAAN_PENDUKUNG,
+      catatan_keamanan: SCHEMA_CATATAN_KEAMANAN,
       target_utama: { type: 'array', items: { type: 'string' }, description: 'Daftar target terukur user.' },
       metrik_pantauan: { type: 'array', items: { type: 'string' }, description: 'Metrik yang akan dicatat harian/mingguan, misal ["olahraga", "kalori", "tensi", "berat_badan", "rokok", "air"].' },
       daftar_jadwal: {
@@ -244,7 +256,7 @@ const TOOLS_HARIAN = [
     {
       kategori: {
         type: 'string',
-        enum: ['olahraga', 'makanan', 'tensi', 'gula_darah', 'berat_badan', 'rokok', 'tidur', 'air', 'checkin', 'izin', 'lainnya'],
+        enum: KATEGORI_LOG,
         description: 'Kategori catatan harian.',
       },
       ringkasan: { type: 'string', description: 'Ringkasan singkat jelas, misal "Jalan pagi 25 menit" atau "Makan siang nasi + ayam bakar (~550 kkal)".' },
@@ -256,6 +268,26 @@ const TOOLS_HARIAN = [
       tanggal: { type: 'string', description: 'Opsional YYYY-MM-DD (WIB) jika user melaporkan untuk hari kemarin. Kosongkan untuk hari ini.' },
     },
     ['kategori', 'ringkasan'],
+  ),
+  fn(
+    'ubah_log',
+    'Koreksi satu catatan harian yang salah (misal angka tensi keliru, salah kategori, atau salah tanggal) berdasarkan [ID x] di LOG 7 HARI TERAKHIR atau hasil lihat_progres. Isi hanya bagian yang dikoreksi.',
+    {
+      log_id: { type: 'integer', description: 'ID log yang dikoreksi.' },
+      ringkasan: { type: 'string', description: 'Ringkasan baru jika berubah.' },
+      kategori: { type: 'string', enum: KATEGORI_LOG, description: 'Kategori baru jika salah kategori.' },
+      data: { type: 'object', additionalProperties: true, description: 'Data angka yang dikoreksi, misal {"sistolik": 130}. Di-merge dengan data lama.' },
+      tanggal: { type: 'string', description: 'Tanggal baru YYYY-MM-DD jika salah tanggal.' },
+    },
+    ['log_id'],
+  ),
+  fn(
+    'hapus_log',
+    'Hapus satu catatan harian yang dobel atau tidak jadi dilakukan, berdasarkan [ID x] di LOG 7 HARI TERAKHIR atau hasil lihat_progres.',
+    {
+      log_id: { type: 'integer', description: 'ID log yang dihapus.' },
+    },
+    ['log_id'],
   ),
   fn(
     'lihat_progres',
@@ -280,13 +312,27 @@ const TOOLS_HARIAN = [
   ),
   fn(
     'perbarui_plan',
-    'Perbarui ringkasan daily plan atau target utama user jika ada perubahan rencana.',
+    'Perbarui rencana user setelah user setuju dengan perubahannya (misal latihan dinaikkan/diringankan, ganti fokus, tambah kebiasaan, atau ada pantangan baru). Isi hanya bagian yang berubah; bagian lain tetap.',
     {
       ringkasan_plan: { type: 'string', description: 'Ringkasan plan terbaru.' },
+      detail_program: SCHEMA_DETAIL_PROGRAM,
+      kebiasaan_pendukung: SCHEMA_KEBIASAAN_PENDUKUNG,
+      catatan_keamanan: SCHEMA_CATATAN_KEAMANAN,
       target_utama: { type: 'array', items: { type: 'string' } },
       metrik_pantauan: { type: 'array', items: { type: 'string' } },
     },
-    ['ringkasan_plan'],
+  ),
+  fn(
+    'jeda_pendampingan',
+    'Jeda sementara semua pengingat, check-in, rekap mingguan, dan kabar kendor ke Team Hore saat user minta rehat (misal sakit, mudik, liburan, sibuk berat). Isi jumlah_hari ATAU sampai_tanggal; kosongkan keduanya kalau user minta berhenti sampai dia sendiri bilang lanjut.',
+    {
+      jumlah_hari: { type: 'integer', description: `Lama jeda dalam hari, termasuk hari ini (maks ${MAKS_HARI_JEDA}).` },
+      sampai_tanggal: { type: 'string', description: 'Tanggal terakhir jeda (YYYY-MM-DD, inklusif). Pengingat jalan lagi sehari sesudahnya.' },
+    },
+  ),
+  fn(
+    'lanjutkan_pendampingan',
+    'Aktifkan lagi pengingat & check-in setelah jeda, saat user bilang mau lanjut.',
   ),
   fn(
     'perbarui_profil_user',
@@ -443,6 +489,45 @@ function terapkanUpdateProfil(store, jid, args = {}) {
   return store.updateUser(jid, fields);
 }
 
+const ERROR_LOG_TIDAK_ADA =
+  'LOG_TIDAK_DITEMUKAN: ID log tidak ada atau bukan milik user. Cek [ID x] di LOG 7 HARI TERAKHIR atau panggil lihat_progres dulu.';
+
+function teksTerisi(nilai) {
+  return typeof nilai === 'string' && nilai.trim() !== '';
+}
+
+/**
+ * Ambil hanya bagian rencana yang benar-benar dikirim; detail_program di-merge dengan yang lama.
+ */
+function rakitPerubahanPlan(planLama, args) {
+  const perubahan = {};
+  for (const kunci of ['ringkasan_plan', 'catatan_keamanan']) {
+    if (teksTerisi(args[kunci])) perubahan[kunci] = args[kunci].trim();
+  }
+  for (const kunci of ['kebiasaan_pendukung', 'target_utama', 'metrik_pantauan']) {
+    if (Array.isArray(args[kunci]) && args[kunci].length > 0) perubahan[kunci] = args[kunci];
+  }
+  if (args.detail_program && typeof args.detail_program === 'object') {
+    const detailBaru = Object.fromEntries(Object.entries(args.detail_program).filter(([, v]) => teksTerisi(v)));
+    if (Object.keys(detailBaru).length > 0) perubahan.detail_program = { ...(planLama.detail_program || {}), ...detailBaru };
+  }
+  return perubahan;
+}
+
+/**
+ * Tanggal terakhir jeda (inklusif). Null kalau tanggalnya tidak valid.
+ */
+function tentukanAkhirJeda(args = {}) {
+  const hariIni = tanggalHariIniISO();
+  if (teksTerisi(args.sampai_tanggal)) {
+    const tgl = args.sampai_tanggal.trim();
+    return POLA_TANGGAL_ISO.test(tgl) && tgl >= hariIni ? tgl : null;
+  }
+  const jumlah = Math.round(Number(args.jumlah_hari));
+  if (jumlah > 0) return tanggalMundurISO(-(Math.min(MAKS_HARI_JEDA, jumlah) - 1));
+  return JEDA_TANPA_BATAS;
+}
+
 function buatEksekutorTools(store) {
   async function simpanProfilHelper(args, ctx) {
     const updated = terapkanUpdateProfil(store, ctx.jid, args);
@@ -519,13 +604,19 @@ function buatEksekutorTools(store) {
       if (args.nama) fields.nama = args.nama;
       if (args.gaya_bahasa) fields.gaya_bahasa = args.gaya_bahasa;
 
-      store.updateUser(ctx.jid, fields);
+      const userBaru = store.updateUser(ctx.jid, fields);
       const jadwals = store.gantiSemuaJadwalUser(ctx.jid, args.daftar_jadwal || []);
+      // Kartu ringkasan rencana dikirim otomatis sebelum balasan AI (mudah disimpan/di-pin user)
+      if (!ctx.pesanSebelum) ctx.pesanSebelum = [];
+      ctx.pesanSebelum.push(buatKartuRencana(userBaru, jadwals));
       return {
         ok: true,
         status: 'AKTIF',
         jumlah_jadwal: jadwals.length,
         jadwal: jadwals.map((j) => ({ id: j.id, jam_wib: j.jam_wib, hari_pola: j.hari_pola, nama_rutinitas: j.nama_rutinitas })),
+        catatan:
+          'Kartu ringkasan rencana (fokus, langkah, Plan B, jadwal pengingat) otomatis terkirim tepat SEBELUM balasanmu. ' +
+          'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"), lalu tawarkan Team Hore.',
       };
     },
 
@@ -557,7 +648,7 @@ function buatEksekutorTools(store) {
       return {
         ok: true,
         ringkasan,
-        logs: logs.map((l) => ({ tanggal: l.tanggal, kategori: l.kategori, ringkasan: l.ringkasan, data: l.data })),
+        logs: logs.map((l) => ({ id: l.id, tanggal: l.tanggal, kategori: l.kategori, ringkasan: l.ringkasan, data: l.data })),
       };
     },
 
@@ -577,15 +668,60 @@ function buatEksekutorTools(store) {
 
     async perbarui_plan(args, ctx) {
       const user = store.pastikanUser(ctx.jid);
-      const planBaru = {
-        ...(user.plan || {}),
-        ringkasan_plan: args.ringkasan_plan,
-        ...(args.target_utama ? { target_utama: args.target_utama } : {}),
-        ...(args.metrik_pantauan ? { metrik_pantauan: args.metrik_pantauan } : {}),
-        diperbarui_pada: tanggalHariIniISO(),
-      };
+      const perubahan = rakitPerubahanPlan(user.plan || {}, args);
+      if (Object.keys(perubahan).length === 0) {
+        return { ok: false, error: 'TIDAK_ADA_PERUBAHAN: isi minimal satu bagian rencana yang berubah.' };
+      }
+      const planBaru = { ...(user.plan || {}), ...perubahan, diperbarui_pada: tanggalHariIniISO() };
       store.updateUser(ctx.jid, { plan: planBaru });
-      return { ok: true, plan: planBaru };
+      return { ok: true, bagian_diubah: Object.keys(perubahan), plan: planBaru };
+    },
+
+    async ubah_log(args, ctx) {
+      if (args.tanggal && !POLA_TANGGAL_ISO.test(String(args.tanggal))) {
+        return { ok: false, error: 'TANGGAL_TIDAK_VALID: pakai format YYYY-MM-DD.' };
+      }
+      const log = store.ubahLog(ctx.jid, Number(args.log_id), {
+        tanggal: args.tanggal,
+        kategori: KATEGORI_LOG.includes(args.kategori) ? args.kategori : undefined,
+        ringkasan: args.ringkasan,
+        data: args.data,
+      });
+      if (!log) return { ok: false, error: ERROR_LOG_TIDAK_ADA };
+      return { ok: true, log: { id: log.id, tanggal: log.tanggal, kategori: log.kategori, ringkasan: log.ringkasan, data: log.data } };
+    },
+
+    async hapus_log(args, ctx) {
+      const log = store.hapusLog(ctx.jid, Number(args.log_id));
+      if (!log) return { ok: false, error: ERROR_LOG_TIDAK_ADA };
+      return { ok: true, terhapus: { id: log.id, tanggal: log.tanggal, kategori: log.kategori, ringkasan: log.ringkasan } };
+    },
+
+    async jeda_pendampingan(args, ctx) {
+      const sampai = tentukanAkhirJeda(args);
+      if (!sampai) {
+        return { ok: false, error: 'TANGGAL_TIDAK_VALID: sampai_tanggal harus YYYY-MM-DD dan tidak boleh sebelum hari ini.' };
+      }
+      store.jedaPendampingan(ctx.jid, sampai);
+      const tanpaBatas = sampai === JEDA_TANPA_BATAS;
+      return {
+        ok: true,
+        jeda_sampai: tanpaBatas ? null : sampai,
+        tanpa_batas: tanpaBatas,
+        catatan:
+          'Pengingat, check-in, rekap mingguan, dan kabar kendor ke Team Hore berhenti sementara. ' +
+          (tanpaBatas ? 'Jeda berlaku sampai user bilang lanjut. ' : 'Pengingat jalan lagi otomatis sehari setelah tanggal jeda. ') +
+          'Beri tahu user dengan hangat, dan bahwa dia cukup bilang "lanjut" kapan pun mau mulai lagi.',
+      };
+    },
+
+    async lanjutkan_pendampingan(args, ctx) {
+      const user = store.pastikanUser(ctx.jid);
+      if (!sedangJeda(user)) {
+        return { ok: true, catatan: 'User tidak sedang jeda; pengingat memang sudah aktif.' };
+      }
+      store.lanjutkanPendampingan(ctx.jid);
+      return { ok: true, jumlah_jadwal_aktif: store.getJadwalUser(ctx.jid).length };
     },
 
     async ubah_gaya_bahasa(args, ctx) {
@@ -635,4 +771,6 @@ module.exports = {
   gabungFaktorKesehatan,
   gabungDaftar,
   tambahPeristiwa,
+  rakitPerubahanPlan,
+  tentukanAkhirJeda,
 };

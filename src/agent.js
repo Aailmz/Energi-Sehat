@@ -2,9 +2,21 @@ const config = require('./config');
 const { buatPromptGrillMe, buatPromptRefleksi, buatPromptOnboarding, buatPromptHarian } = require('./prompts');
 const { TOOLS_GRILL_ME, TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = require('./tools');
 const { deteksiTandaBahaya, blokTandaBahaya } = require('./keselamatan');
+const { tanggalHariIniISO, selisihHariISO } = require('./waktu');
 
 const MAX_TOOL_ITERATIONS = 6;
-const TOOL_PENCATAT = new Set(['catat_log_harian', 'simpan_plan_user', 'tambah_jadwal', 'hapus_jadwal', 'perbarui_plan', 'ubah_gaya_bahasa']);
+const TOOL_PENCATAT = new Set([
+  'catat_log_harian',
+  'ubah_log',
+  'hapus_log',
+  'simpan_plan_user',
+  'tambah_jadwal',
+  'hapus_jadwal',
+  'perbarui_plan',
+  'ubah_gaya_bahasa',
+  'jeda_pendampingan',
+  'lanjutkan_pendampingan',
+]);
 // Klaim "baru saja mencatat" (bukan sekadar membaca data lama seperti "minggu ini kamu tercatat 4x olahraga")
 const POLA_KLAIM_TERCATAT = /\b(?:sudah|udah|dah|telah|berhasil|beres)\s+(?:(?:aku|saya|ku|ke)\s*)?(?:di|ter|ku)?(?:catat|catet|simpan|rekam|kunci|aktifkan)(?:kan|in)?\b|(?<!(?:nanti|akan|mau|bisa|boleh)\s)\b(?:aku|saya)\s+(?:catat|catet|simpan)(?:kan|in)?\b|\bku(?:catat|catet|simpan)\b/i;
 // Tool baca data: kalau dipanggil, kata "tercatat" di balasan merujuk data lama
@@ -17,6 +29,44 @@ const POLA_PERINTAH_MULAI = /^(?:mulai|daftar|ikut(?:an)?(?: program)?|mau ikut(
 function normalisasiPerintah(teks) {
   return String(teks || '').trim().replace(/\s+/g, ' ');
 }
+// Hapus data permanen: ditangani deterministik (tanpa AI) dan wajib dikonfirmasi
+const BATAS_KONFIRMASI_HAPUS_MS = 10 * 60 * 1000;
+const POLA_OBJEK_HAPUS = /^(?:data|akun)(?:ku|nya)?$/;
+const KATA_PENGISI_HAPUS = new Set([
+  'tolong', 'mohon', 'minta', 'aku', 'saya', 'gue', 'gw', 'mau', 'ingin', 'pengen', 'pingin', 'dong', 'ya', 'aja', 'saja',
+  'sekarang', 'semua', 'seluruh', 'pribadi', 'di', 'sini', 'kamu', 'permanen', 'min', 'kak', 'please', 'sih',
+]);
+const POLA_KONFIRMASI_HAPUS = /^(?:ya|iya|yes|y) hapus(?: (?:aja|saja|semua|sekarang))?$/;
+const POLA_BATAL_HAPUS = /^(?:batal|batalin|ga|gak|nggak|enggak|engga|tidak|nope|no|ga jadi|gak jadi|nggak jadi|enggak jadi|tidak jadi|jangan)(?: (?:deh|dulu|aja|ya|jadi))*$/;
+
+function kataPerintah(teks) {
+  return String(teks || '')
+    .toLowerCase()
+    .replaceAll(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/**
+ * True kalau pesan utuhnya berupa permintaan hapus semua data (misal "tolong hapus semua data saya").
+ * "hapus data tensi kemarin" TIDAK dianggap (itu koreksi log, ditangani AI).
+ */
+function mintaHapusData(teks) {
+  const kata = kataPerintah(teks);
+  if (kata.length === 0 || kata.length > 10) return false;
+  const iHapus = kata.findIndex((k) => /^hapus(?:kan|in)?$/.test(k));
+  if (iHapus < 0) return false;
+  const sisa = kata.filter((_, i) => i !== iHapus);
+  return sisa.some((k) => POLA_OBJEK_HAPUS.test(k)) && sisa.every((k) => POLA_OBJEK_HAPUS.test(k) || KATA_PENGISI_HAPUS.has(k));
+}
+
+const BALASAN_KONFIRMASI_HAPUS = [
+  'Bisa banget. Sebelum aku hapus, ini yang bakal hilang permanen: profil, rencana, jadwal pengingat, semua catatan harian, riwayat obrolan kita, dan koneksi Team Hore. Ini nggak bisa dibatalkan.',
+  'Kalau sudah yakin, balas *YA HAPUS* dalam 10 menit ini ya. Kalau sebenarnya cuma pengen rehat dari pengingat, bilang aja *jeda dulu*, datanya tetap aman.',
+];
+const BALASAN_DATA_TERHAPUS =
+  'Beres, semua datamu sudah aku hapus. Makasih ya udah pernah ngobrol bareng aku. Kalau suatu saat mau mulai lagi, sapa aja, nanti kita kenalan dari awal.';
+
 const POLA_KLAIM_PLAN_TERSIMPAN = /\b(?:rencana(?:nya)?|plan(?:nya)?|jadwal(?:nya)?|program(?:nya)?)\b.{0,40}\b(?:sudah|udah|telah|resmi)\b.{0,25}\b(?:simpan|catat|catet|kunci|aktif|jadwalkan)\b|\b(?:sudah|udah|telah)\s+(?:aku|saya)\s+(?:simpan|catat|catet|kunci|aktifkan)\b/i;
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
 const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
@@ -127,9 +177,31 @@ function buatSambutanPertama(user) {
     : 'Biar enak ngobrolnya, aku panggil kamu siapa nih? Sekalian sebut mau dipanggil Mas, Mbak, Kak, Pak, atau Bu ya.';
   return [
     `Halo! Aku *${config.personaName}* dari *${config.botName}* 👋`,
-    'Aku bakal nemenin kamu bangun kebiasaan sehat yang pas sama keseharianmu: nyusun rencana bareng, ngingetin di jam yang kamu mau, dan nyatet progresmu. Cukup lewat chat, *voice note*, atau foto makanan.\n\nCeritamu cuma dipakai buat pendampingan ini dan bisa kamu hapus kapan aja.',
+    'Aku bakal nemenin kamu bangun kebiasaan sehat yang pas sama keseharianmu: nyusun rencana bareng, ngingetin di jam yang kamu mau, dan nyatet progresmu. Cukup lewat chat, *voice note*, atau foto makanan.\n\nCeritamu cuma dipakai buat pendampingan ini, dan bisa kamu hapus kapan aja dengan ketik *hapus data*.',
     tanyaPanggilan,
   ];
+}
+
+/**
+ * Instruksi tambahan saat user kembali setelah lama tidak ngobrol (sambut tanpa menghakimi).
+ */
+function blokKembaliSetelahLama(user, tahap, hariIni = tanggalHariIniISO()) {
+  const terakhir = String(user?.terakhir_interaksi || '').slice(0, 10);
+  if (!terakhir) return null;
+  const lama = selisihHariISO(terakhir, hariIni);
+  if (tahap === 'HARIAN' && lama >= 2) {
+    return (
+      `USER BARU KEMBALI: user terakhir ngobrol ${lama} hari lalu. Sambut hangat seperti teman yang senang dia muncul lagi, ` +
+      'tanpa menyindir atau menanyakan kenapa lama menghilang. Tanggapi pesannya dulu, lalu ajak mulai lagi dari langkah paling ringan di rencananya, bukan langsung mengejar target.'
+    );
+  }
+  if (tahap !== 'HARIAN' && lama >= 1) {
+    return (
+      `USER BARU KEMBALI: obrolan kenalan kalian terhenti ${lama} hari lalu. Sapa hangat, ingatkan singkat sampai mana obrolan terakhir, ` +
+      'lalu lanjutkan dari situ tanpa mengulang pertanyaan yang sudah terjawab.'
+    );
+  }
+  return null;
 }
 
 function rapikanJawaban(teks) {
@@ -157,9 +229,10 @@ function rapikanJawaban(teks) {
 // Saat ekstraktor profil aktif, tool profil tidak ditawarkan ke AI percakapan (profil diisi di belakang layar)
 const TOOL_PROFIL = new Set(['simpan_profil_sementara', 'perbarui_profil_user']);
 
-function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null }) {
+function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam = Date.now }) {
   const eksekutorTools = buatEksekutorTools(store);
   const ekstraksiBerjalan = new Map();
+  const konfirmasiHapus = new Map();
   const catatOtomatis = Boolean(ekstraktor);
   const saringTools = (daftar) => (catatOtomatis ? daftar.filter((t) => !TOOL_PROFIL.has(t.function.name)) : daftar);
 
@@ -394,6 +467,47 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null }) {
     }
   }
 
+  /**
+   * Alur hapus data permanen: minta konfirmasi dulu, lalu hapus hanya kalau user membalas "YA HAPUS" dalam 10 menit.
+   * Mengembalikan balasan (string[]) kalau ditangani, atau null untuk lanjut ke alur biasa.
+   */
+  async function tanganiHapusData(jid, teks) {
+    const frasa = kataPerintah(teks).join(' ');
+    const batas = konfirmasiHapus.get(jid);
+    if (batas !== undefined) {
+      konfirmasiHapus.delete(jid);
+      const masihBerlaku = jam() <= batas;
+      if (POLA_KONFIRMASI_HAPUS.test(frasa)) {
+        if (!masihBerlaku) {
+          return ['Konfirmasinya sudah lewat 10 menit, jadi datamu belum aku hapus. Kalau masih mau, ketik *hapus data* lagi ya.'];
+        }
+        await tungguEkstraksi(jid);
+        store.hapusUser(jid);
+        return [BALASAN_DATA_TERHAPUS];
+      }
+      if (masihBerlaku && POLA_BATAL_HAPUS.test(frasa)) {
+        const balasan = 'Oke, nggak jadi aku hapus ya. Semua datamu tetap aman.';
+        if (store.getUser(jid)) {
+          store.tambahHistory(jid, 'user', teks);
+          store.tambahHistory(jid, 'assistant', balasan);
+        }
+        return [balasan];
+      }
+    }
+
+    if (!mintaHapusData(teks)) return null;
+    const user = store.getUser(jid);
+    if (!user && store.getMemberYangDidukung(jid).length === 0) {
+      return ['Saat ini aku belum menyimpan data apa pun tentang kamu, jadi nggak ada yang perlu dihapus.'];
+    }
+    konfirmasiHapus.set(jid, jam() + BATAS_KONFIRMASI_HAPUS_MS);
+    if (user) {
+      store.tambahHistory(jid, 'user', teks);
+      store.tambahHistory(jid, 'assistant', BALASAN_KONFIRMASI_HAPUS.join('\n\n'));
+    }
+    return [...BALASAN_KONFIRMASI_HAPUS];
+  }
+
   function balasanSupporterSaja(jid, teks) {
     if (store.getUser(jid)) return null;
     const didukung = store.getMemberYangDidukung(jid);
@@ -414,7 +528,11 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null }) {
     const cekHore = await cekPerintahTeamHore(jid, teks, namaPengirim);
     if (cekHore.ditangani) return cekHore.balasan;
 
-    // 2. Pengirim yang hanya supporter tidak dipaksa masuk onboarding kecuali mengetik "mulai"
+    // 2. Hapus data permanen (deterministik, dengan konfirmasi)
+    const balasanHapus = await tanganiHapusData(jid, teks);
+    if (balasanHapus) return balasanHapus;
+
+    // 3. Pengirim yang hanya supporter tidak dipaksa masuk onboarding kecuali mengetik "mulai"
     const balasanSupporter = balasanSupporterSaja(jid, teks);
     if (balasanSupporter) return balasanSupporter;
 
@@ -436,9 +554,10 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null }) {
     const tier = isOnboarding ? 'smart' : 'cheap';
     const tahap = isOnboarding ? tentukanTahapOnboarding(user, history, teks) : 'HARIAN';
     const { tools, systemPrompt: promptDasar } = pilihPromptDanTools(user, tahap, isPesanPertama, history);
-    // Tanda bahaya terdeteksi -> instruksi keselamatan ditaruh paling akhir agar diprioritaskan
-    const blokBahaya = blokTandaBahaya(deteksiTandaBahaya(teks));
-    const systemPrompt = blokBahaya ? `${promptDasar}\n\n${blokBahaya}` : promptDasar;
+    // Blok situasional ditaruh paling akhir; tanda bahaya paling bawah agar paling diprioritaskan
+    const systemPrompt = [promptDasar, blokKembaliSetelahLama(user, tahap), blokTandaBahaya(deteksiTandaBahaya(teks))]
+      .filter(Boolean)
+      .join('\n\n');
 
     const messages = [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: teks }];
     const konteks = { jid, sumber, pesanTambahan: [], pesanSebelum: [] };
@@ -447,7 +566,8 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null }) {
 
     if (isOnboarding) simpanPenandaTahap(jid, user, tahap);
     store.tambahHistory(jid, 'user', teks);
-    store.tambahHistory(jid, 'assistant', hasil.isi);
+    // Kartu rencana ikut masuk riwayat supaya AI tahu apa yang sudah dilihat user
+    store.tambahHistory(jid, 'assistant', [...konteks.pesanSebelum, hasil.isi].join('\n\n'));
     store.sentuhInteraksi(jid);
 
     const pesanSebelumnya = [...history].reverse().find((h) => h.role === 'assistant')?.content || '';
@@ -470,5 +590,7 @@ module.exports = {
   tentukanTahapOnboarding,
   bersihkanNamaWa,
   buatSambutanPertama,
+  blokKembaliSetelahLama,
+  mintaHapusData,
   POLA_KODE_HORE,
 };
