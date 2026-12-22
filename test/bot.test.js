@@ -425,7 +425,8 @@ test('agent: onboarding pakai model smart, kunci plan, lalu harian pakai model c
   const jid = '628111@s.whatsapp.net';
 
   const balasan1 = await agent.prosesPesan({ jid, teks: 'Setuju, kunci aja plannya' });
-  assert.match(balasan1[0], /Andi/);
+  assert.match(balasan1[0], /^📋 \*Rencana/); // kartu ringkasan rencana dikirim duluan
+  assert.match(balasan1[1], /Andi/);
   assert.equal(tierDipakai[0], 'smart');
   assert.equal(store.getUser(jid).status, 'AKTIF');
   assert.equal(store.getUser(jid).gaya_bahasa, 'Bahasa Jawa santai');
@@ -587,7 +588,9 @@ test('agent: pengaman anti-klaim palsu onboarding menegur AI jika belum panggil 
   assert.equal(panggilan, 3);
   assert.equal(store.getUser(jid).status, 'AKTIF');
   assert.equal(store.getJadwalUser(jid).length, 1);
-  assert.match(balasan[0], /jam 4 sore/i);
+  assert.match(balasan[0], /Rencana Budi/);
+  assert.match(balasan[0], /16:00 WIB, Senin-Jumat: Minum & peregangan/);
+  assert.match(balasan[1], /jam 4 sore/i);
   store.close();
 });
 
@@ -922,6 +925,7 @@ test('agent: dengan ekstraktor, AI percakapan tidak ditawari tool profil dan gil
   await agent.prosesPesan({ jid, teks: 'mau benahi tidur' });
   assert.equal(ekstraksiSelesai, true);
   assert.match(promptSistem[1], /PANGGILAN: Bu Rina/);
+  await agent.tungguSemuaEkstraksi(); // jangan tutup DB saat ekstraksi giliran terakhir masih jalan
   store.close();
 });
 
@@ -1032,4 +1036,358 @@ test('scheduler: pengingat custom, alert kendor dengan cooldown, dan rekap mingg
   assert.doesNotMatch(pesanRekapHore.pesan, /145/);
 
   store.close();
+});
+
+// ========== FITUR HARIAN: JEDA, KOREKSI LOG, KARTU RENCANA, HAPUS DATA ==========
+
+function llmTakBolehDipanggil() {
+  return {
+    async panggilChat() {
+      throw new Error('LLM tidak boleh dipanggil di alur ini');
+    },
+  };
+}
+
+test('db: migrasi v1 -> v2 menambah kolom jeda_sampai tanpa menghilangkan data, plus cadangan sebelum migrasi', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const Database = require('better-sqlite3');
+
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'es-migrasi-'));
+  const lokasi = path.join(folder, 'bot.db');
+  try {
+    // Bentuk DB lama: skema v1 tanpa kolom jeda_sampai
+    buatDb(lokasi).close();
+    const mentah = new Database(lokasi);
+    mentah.exec('ALTER TABLE users DROP COLUMN jeda_sampai');
+    mentah.pragma('user_version = 1');
+    mentah
+      .prepare("INSERT INTO users (jid, nama, status, gaya_bahasa, dibuat_pada, diperbarui_pada) VALUES ('lama@s.whatsapp.net', 'Lama', 'AKTIF', 'santai', 'x', 'x')")
+      .run();
+    mentah.close();
+
+    const store = buatDb(lokasi);
+    assert.equal(store.db.pragma('user_version', { simple: true }), 2);
+    assert.ok(store.db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'jeda_sampai'));
+    assert.equal(store.getUser('lama@s.whatsapp.net').nama, 'Lama');
+    assert.ok(fs.readdirSync(path.join(folder, 'backups')).some((f) => f.startsWith('sebelum-migrasi-v2')));
+    store.close();
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('db: updateUser hanya mengubah kolom yang dikirim', () => {
+  const store = buatDb(':memory:');
+  const jid = '628700@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dewi', status: 'AKTIF', plan: { ringkasan_plan: 'Jalan pagi' }, profil: { domisili: 'Bogor' } });
+  const u = store.updateUser(jid, { jeda_sampai: '2026-12-30' });
+  assert.equal(u.nama, 'Dewi');
+  assert.equal(u.status, 'AKTIF');
+  assert.equal(u.plan.ringkasan_plan, 'Jalan pagi');
+  assert.equal(u.profil.domisili, 'Bogor');
+  assert.equal(u.jeda_sampai, '2026-12-30');
+  store.updateUser(jid, { kolom_ngawur: 'x' }); // kolom di luar whitelist diabaikan, tidak error
+  store.close();
+});
+
+test('tools: jeda pendampingan menghentikan pengingat & alert kendor, lanjut menyalakannya lagi', async () => {
+  const { buatEksekutorTools } = require('../src/tools');
+  const { tanggalHariIniISO, tanggalMundurISO, jamMenitWIB } = require('../src/waktu');
+  const { sedangJeda } = require('../src/db');
+  const store = buatDb(':memory:');
+  const tools = buatEksekutorTools(store);
+  const jid = '628701@s.whatsapp.net';
+  const supJid = '628702@s.whatsapp.net';
+  const sekarang = new Date();
+  store.updateUser(jid, { nama: 'Dewi', status: 'AKTIF' });
+  store.tambahJadwalUser(jid, { nama_rutinitas: 'Jalan sore', hari_pola: 'setiap_hari', jam_wib: jamMenitWIB(sekarang) });
+  const undangan = store.buatUndanganTeamHore(jid, { namaSupporter: 'Sari', batasHariKendor: 3 });
+  store.aktivasiTeamHore(undangan.kode_undangan, supJid);
+
+  const terkirim = [];
+  const scheduler = buatScheduler({
+    store,
+    llm: { panggilChat: async () => ({ choices: [{ message: { content: 'Halo Dewi, waktunya jalan sore ya.' } }] }) },
+    kirimPesan: async (to, pesan) => terkirim.push({ to, pesan }),
+  });
+
+  // Jeda 3 hari = hari ini + 2 hari ke depan (inklusif)
+  const jeda = await tools.jeda_pendampingan({ jumlah_hari: 3 }, { jid });
+  assert.equal(jeda.ok, true);
+  assert.equal(jeda.jeda_sampai, tanggalMundurISO(-2));
+  assert.equal(sedangJeda(store.getUser(jid)), true);
+  assert.equal(await scheduler.jalankanCekPengingat(sekarang), 0);
+
+  // Member sedang jeda tidak dilaporkan kendor ke Team Hore walau sudah lama tidak lapor
+  const nantiSepuluhHari = new Date(sekarang.getTime() + 10 * 24 * 60 * 60 * 1000);
+  store.updateUser(jid, { jeda_sampai: tanggalMundurISO(-10) });
+  assert.equal(await scheduler.jalankanCekKendorTeamHore(nantiSepuluhHari), 0);
+
+  // Tanggal jeda di masa lalu ditolak
+  const salah = await tools.jeda_pendampingan({ sampai_tanggal: '2020-01-01' }, { jid });
+  assert.equal(salah.ok, false);
+  assert.match(salah.error, /TANGGAL_TIDAK_VALID/);
+
+  // Lanjut: jeda_sampai jadi kemarin, pengingat jalan lagi
+  const lanjut = await tools.lanjutkan_pendampingan({}, { jid });
+  assert.equal(lanjut.ok, true);
+  assert.equal(store.getUser(jid).jeda_sampai, tanggalMundurISO(1));
+  assert.equal(sedangJeda(store.getUser(jid)), false);
+  assert.equal(await scheduler.jalankanCekPengingat(sekarang), 1);
+
+  // Hitungan kendor dimulai dari akhir jeda, bukan dari log terakhir yang sudah lama
+  assert.equal(await scheduler.jalankanCekKendorTeamHore(sekarang), 0);
+
+  // Jeda tanpa batas sampai user bilang lanjut
+  const tanpaBatas = await tools.jeda_pendampingan({}, { jid });
+  assert.equal(tanpaBatas.tanpa_batas, true);
+  assert.ok(sedangJeda(store.getUser(jid), '2030-01-01'));
+  assert.ok(tanggalHariIniISO() < '9999-12-31');
+  store.close();
+});
+
+test('tools: ubah_log dan hapus_log hanya untuk log milik user sendiri', async () => {
+  const { buatEksekutorTools } = require('../src/tools');
+  const store = buatDb(':memory:');
+  const tools = buatEksekutorTools(store);
+  const jid = '628703@s.whatsapp.net';
+  const lain = '628704@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dewi', status: 'AKTIF' });
+  store.updateUser(lain, { nama: 'Orang Lain', status: 'AKTIF' });
+
+  const log = store.catatLogHarian(jid, { kategori: 'tensi', ringkasan: 'Tensi 150/90', data: { sistolik: 150, diastolik: 90 } });
+  const logLain = store.catatLogHarian(lain, { kategori: 'olahraga', ringkasan: 'Jalan 20 menit' });
+
+  const ubah = await tools.ubah_log({ log_id: log.id, ringkasan: 'Tensi 130/90', data: { sistolik: 130 } }, { jid });
+  assert.equal(ubah.ok, true);
+  assert.equal(ubah.log.ringkasan, 'Tensi 130/90');
+  assert.deepEqual(ubah.log.data, { sistolik: 130, diastolik: 90 }); // data lama di-merge
+
+  const bukanMilik = await tools.hapus_log({ log_id: logLain.id }, { jid });
+  assert.equal(bukanMilik.ok, false);
+  assert.match(bukanMilik.error, /LOG_TIDAK_DITEMUKAN/);
+  assert.ok(store.getLogById(logLain.id));
+
+  const tanggalSalah = await tools.ubah_log({ log_id: log.id, tanggal: 'kemarin' }, { jid });
+  assert.equal(tanggalSalah.ok, false);
+
+  const hapus = await tools.hapus_log({ log_id: log.id }, { jid });
+  assert.equal(hapus.ok, true);
+  assert.equal(store.getLogRentang(jid, 7).length, 0);
+  store.close();
+});
+
+test('tools: perbarui_plan hanya mengubah bagian yang dikirim dan menggabung detail_program', async () => {
+  const { buatEksekutorTools } = require('../src/tools');
+  const store = buatDb(':memory:');
+  const tools = buatEksekutorTools(store);
+  const jid = '628705@s.whatsapp.net';
+  store.updateUser(jid, {
+    status: 'AKTIF',
+    plan: {
+      ringkasan_plan: 'Jalan pagi 15 menit',
+      detail_program: { fokus_utama: 'Jalan pagi', plan_b: 'Jalan di tempat 10 menit' },
+      catatan_keamanan: 'Stop kalau lutut nyeri',
+    },
+  });
+
+  const kosong = await tools.perbarui_plan({}, { jid });
+  assert.equal(kosong.ok, false);
+  assert.match(kosong.error, /TIDAK_ADA_PERUBAHAN/);
+
+  const hasil = await tools.perbarui_plan(
+    { detail_program: { takaran_dan_langkah: 'Naik jadi 20 menit', plan_b: '' }, kebiasaan_pendukung: ['Minum 2 gelas air setelah bangun'] },
+    { jid },
+  );
+  assert.equal(hasil.ok, true);
+  const plan = store.getUser(jid).plan;
+  assert.equal(plan.ringkasan_plan, 'Jalan pagi 15 menit');
+  assert.equal(plan.catatan_keamanan, 'Stop kalau lutut nyeri');
+  assert.equal(plan.detail_program.fokus_utama, 'Jalan pagi');
+  assert.equal(plan.detail_program.plan_b, 'Jalan di tempat 10 menit'); // string kosong tidak menimpa
+  assert.equal(plan.detail_program.takaran_dan_langkah, 'Naik jadi 20 menit');
+  assert.deepEqual(plan.kebiasaan_pendukung, ['Minum 2 gelas air setelah bangun']);
+  store.close();
+});
+
+test('kartu rencana: ringkas, pakai panggilan, hari mudah dibaca, dan tanpa tanda pisah panjang', () => {
+  const { buatKartuRencana } = require('../src/kartu');
+  const { hariPolaKeTeks } = require('../src/waktu');
+  const kartu = buatKartuRencana(
+    {
+      nama: 'Andi',
+      profil: { panggilan: 'Mas Andi' },
+      plan: {
+        ringkasan_plan: 'Jalan pagi bertahap',
+        detail_program: { fokus_utama: 'Jalan pagi low-impact', takaran_dan_langkah: '15 menit, naik 5 menit tiap minggu', plan_b: 'Jalan di tempat kalau hujan' },
+        kebiasaan_pendukung: ['Minum air setelah bangun'],
+        catatan_keamanan: 'Berhenti kalau lutut nyeri',
+      },
+    },
+    [
+      { jam_wib: '06:00', hari_pola: 'senin,rabu,jumat', nama_rutinitas: 'Jalan pagi' },
+      { jam_wib: '21:00', hari_pola: 'setiap_hari', nama_rutinitas: 'Siap-siap tidur' },
+    ],
+  );
+  assert.match(kartu, /^📋 \*Rencana Mas Andi\*/);
+  assert.match(kartu, /\*Fokus:\* Jalan pagi low-impact/);
+  assert.match(kartu, /\*Plan B:\* Jalan di tempat/);
+  assert.match(kartu, /- Minum air setelah bangun/);
+  assert.match(kartu, /\*Perhatikan:\* Berhenti kalau lutut nyeri/);
+  assert.match(kartu, /- 06:00 WIB, Senin, Rabu & Jumat: Jalan pagi/);
+  assert.match(kartu, /- 21:00 WIB, tiap hari: Siap-siap tidur/);
+  assert.doesNotMatch(kartu, /[—–]/);
+  assert.equal(hariPolaKeTeks('akhir_pekan'), 'Sabtu & Minggu');
+  assert.equal(hariPolaKeTeks('hari_kerja'), 'Senin-Jumat');
+
+  // Tanpa detail program: tetap ada fokus dari ringkasan, tanpa bagian kosong
+  const minimal = buatKartuRencana({ nama: 'Budi', profil: {}, plan: { ringkasan_plan: 'Kurangi gula' } }, []);
+  assert.match(minimal, /\*Fokus:\* Kurangi gula/);
+  assert.doesNotMatch(minimal, /Plan B|Pengingat|undefined|null/);
+});
+
+test('agent: kartu rencana ikut masuk riwayat obrolan supaya AI tahu apa yang sudah dilihat user', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628706@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Budi', profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'Aman', _tahap: 'SUSUN_RENCANA' } });
+  let panggilan = 0;
+  const llm = {
+    async panggilChat() {
+      panggilan++;
+      if (panggilan === 1) {
+        return {
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{
+                id: 'tc_kartu',
+                type: 'function',
+                function: {
+                  name: 'simpan_plan_user',
+                  arguments: JSON.stringify({ ringkasan_plan: 'Tidur jam 22', daftar_jadwal: [{ nama_rutinitas: 'Wind-down', hari_pola: 'setiap_hari', jam_wib: '21:30' }] }),
+                },
+              }],
+            },
+          }],
+        };
+      }
+      return { choices: [{ message: { role: 'assistant', content: 'Siap, Budi! Ringkasannya di atas ya. Mau sekalian ajak 1 orang jadi Team Hore?' } }] };
+    },
+  };
+  const agent = buatAgent({ store, llm });
+  const balasan = await agent.prosesPesan({ jid, teks: 'oke setuju' });
+  assert.equal(balasan.length, 2);
+  assert.match(balasan[0], /Rencana Budi/);
+  const riwayatAi = store.getHistory(jid).filter((h) => h.role === 'assistant').at(-1).content;
+  assert.match(riwayatAi, /Rencana Budi[\s\S]*Team Hore/);
+  store.close();
+});
+
+test('agent: hapus data minta konfirmasi dulu, lalu menghapus semua data setelah YA HAPUS', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628707@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dewi', status: 'AKTIF', profil: { domisili: 'Bogor' } });
+  store.tambahJadwalUser(jid, { nama_rutinitas: 'Jalan', hari_pola: 'setiap_hari', jam_wib: '06:00' });
+  store.catatLogHarian(jid, { kategori: 'olahraga', ringkasan: 'Jalan 20 menit' });
+  store.buatUndanganTeamHore(jid, { namaSupporter: 'Sari' });
+
+  const agent = buatAgent({ store, llm: llmTakBolehDipanggil() });
+
+  const konfirmasi = await agent.prosesPesan({ jid, teks: 'Tolong hapus semua data saya' });
+  assert.match(konfirmasi.join('\n'), /YA HAPUS/);
+  assert.match(konfirmasi.join('\n'), /nggak bisa dibatalkan/);
+  assert.ok(store.getUser(jid)); // belum dihapus sebelum dikonfirmasi
+
+  const selesai = await agent.prosesPesan({ jid, teks: 'Ya, hapus!' });
+  assert.match(selesai[0], /sudah aku hapus/);
+  assert.equal(store.getUser(jid), null);
+  assert.equal(store.getJadwalUser(jid).length, 0);
+  assert.equal(store.getLogRentang(jid, 7).length, 0);
+  assert.equal(store.getTeamHoreMember(jid).length, 0);
+  assert.equal(store.getHistory(jid).length, 0);
+
+  // Pengirim tanpa data apa pun
+  const tanpaData = await agent.prosesPesan({ jid: '628799@s.whatsapp.net', teks: 'hapus data' });
+  assert.match(tanpaData[0], /belum menyimpan data/);
+  assert.equal(store.getUser('628799@s.whatsapp.net'), null);
+  store.close();
+});
+
+test('agent: hapus data bisa dibatalkan, kedaluwarsa setelah 10 menit, dan tidak salah tangkap koreksi log', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628708@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dewi', status: 'AKTIF' });
+  let waktu = 1_000_000;
+  let panggilanLlm = 0;
+  const llm = {
+    async panggilChat() {
+      panggilanLlm++;
+      return { choices: [{ message: { role: 'assistant', content: 'Boleh, log tensi yang mana yang mau dihapus?' } }] };
+    },
+  };
+  const agent = buatAgent({ store, llm, jam: () => waktu });
+
+  // Batal
+  await agent.prosesPesan({ jid, teks: 'hapus data' });
+  const batal = await agent.prosesPesan({ jid, teks: 'nggak jadi deh' });
+  assert.match(batal[0], /nggak jadi aku hapus/);
+  assert.ok(store.getUser(jid));
+
+  // Kedaluwarsa
+  await agent.prosesPesan({ jid, teks: 'hapus akun aku' });
+  waktu += 11 * 60 * 1000;
+  const telat = await agent.prosesPesan({ jid, teks: 'YA HAPUS' });
+  assert.match(telat[0], /lewat 10 menit/);
+  assert.ok(store.getUser(jid));
+  assert.equal(panggilanLlm, 0);
+
+  // "hapus data tensi kemarin" = koreksi log, diteruskan ke AI
+  await agent.prosesPesan({ jid, teks: 'hapus data tensi kemarin' });
+  assert.equal(panggilanLlm, 1);
+  assert.ok(store.getUser(jid));
+  store.close();
+});
+
+test('agent: user yang kembali setelah lama disambut tanpa dihakimi', async () => {
+  const { blokKembaliSetelahLama } = require('../src/agent');
+  const { tanggalMundurISO } = require('../src/waktu');
+  assert.equal(blokKembaliSetelahLama({ terakhir_interaksi: '2026-12-21' }, 'HARIAN', '2026-12-22'), null);
+  assert.match(blokKembaliSetelahLama({ terakhir_interaksi: '2026-12-17' }, 'HARIAN', '2026-12-22'), /5 hari lalu.*tanpa menyindir/s);
+  assert.match(blokKembaliSetelahLama({ terakhir_interaksi: '2026-12-21' }, 'GRILL_ME', '2026-12-22'), /terhenti 1 hari lalu/);
+  assert.equal(blokKembaliSetelahLama({ terakhir_interaksi: null }, 'HARIAN', '2026-12-22'), null);
+
+  const store = buatDb(':memory:');
+  const jid = '628709@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dewi', status: 'AKTIF', terakhir_interaksi: tanggalMundurISO(6) });
+  const prompt = [];
+  const llm = {
+    async panggilChat({ messages }) {
+      prompt.push(messages[0].content);
+      return { choices: [{ message: { role: 'assistant', content: 'Halo Dewi, seneng banget kamu mampir lagi!' } }] };
+    },
+  };
+  const agent = buatAgent({ store, llm });
+  await agent.prosesPesan({ jid, teks: 'halo, maaf lama ngilang' });
+  assert.match(prompt[0], /USER BARU KEMBALI: user terakhir ngobrol 6 hari lalu/);
+  await agent.prosesPesan({ jid, teks: 'tadi udah jalan kaki' });
+  assert.doesNotMatch(prompt[1], /USER BARU KEMBALI/); // interaksi sudah tersentuh hari ini
+  store.close();
+});
+
+test('prompt harian: ID log tampil untuk koreksi, status jeda tampil di STATE', () => {
+  const { buatPromptHarian } = require('../src/prompts');
+  const user = { jid: 'x', nama: 'Dewi', status: 'AKTIF', gaya_bahasa: 'santai', profil: {}, plan: {}, jeda_sampai: '9999-12-31' };
+  const logs = [{ id: 42, tanggal: '2026-12-21', kategori: 'tensi', ringkasan: 'Tensi 150/90', data: {} }];
+  const prompt = buatPromptHarian(user, [], logs, [], { catatOtomatis: true });
+  assert.match(prompt, /\[ID 42\] 2026-12-21 \[tensi\] Tensi 150\/90/);
+  assert.match(prompt, /SEDANG JEDA tanpa batas waktu/);
+  assert.match(prompt, /jangan menagih laporan/);
+  assert.match(prompt, /`ubah_log`/);
+  assert.match(prompt, /\*hapus data\*/);
+
+  const aktif = buatPromptHarian({ ...user, jeda_sampai: '2020-01-01' }, [], logs, [], { catatOtomatis: true });
+  assert.doesNotMatch(aktif, /SEDANG JEDA/);
 });
