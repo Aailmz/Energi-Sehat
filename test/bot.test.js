@@ -1793,3 +1793,24 @@ test('agent: harian, user minta diingatkan tapi AI cuma berjanji tanpa tambah_ja
   assert.equal(llm2.panggilan.length, 1);
   store.close();
 });
+
+test('agent: AI yang cuma menarasikan "aku siapin pengingatnya ya" ditegur, tapi tawaran berupa pertanyaan tidak', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628903@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'aman', _tahap: 'SUSUN_RENCANA' } });
+  const llm = llmBerurutan([
+    'Sip! Biar nggak lupa, aku siapin pengingatnya ya.\n\n*(Tunggu sebentar ya, aku simpan dulu jadwalnya)*',
+    { tool: 'simpan_plan_user', args: { ringkasan_plan: 'Jalan siang', daftar_jadwal: [{ nama_rutinitas: 'Jalan siang', hari_pola: 'hari_kerja', jam_wib: '12:30' }] } },
+    'Beres ya!',
+  ]);
+  await buatAgent({ store, llm }).prosesPesan({ jid, teks: 'jalan santai aman kok' });
+  assert.equal(llm.panggilan.length, 3);
+  assert.equal(store.getUser(jid).status, 'AKTIF');
+
+  const jid2 = '628904@s.whatsapp.net';
+  store.updateUser(jid2, { nama: 'Rina', profil: { jenis_kelamin: 'P', kondisi_fisik_dan_cedera: 'aman', _tahap: 'SUSUN_RENCANA' } });
+  const llm2 = llmBerurutan(['Jalan pagi 15 menit cocok banget buat Rina. Mau aku pasangin pengingat jam berapa?']);
+  await buatAgent({ store, llm: llm2 }).prosesPesan({ jid: jid2, teks: 'boleh juga tuh' });
+  assert.equal(llm2.panggilan.length, 1); // pertanyaan/tawaran bukan klaim
+  store.close();
+});
