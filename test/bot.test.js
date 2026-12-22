@@ -1951,3 +1951,48 @@ test('agent: koreksi jeda yang cuma ditulis tanpa jeda_pendampingan ditegur samp
   assert.equal(llm2.panggilan.length, 1);
   store.close();
 });
+
+test('agent: "aku benerin jadi 20 menit" tanpa ubah_log ditegur sampai lognya benar-benar diubah; tanpa koreksi dari user tidak ditegur', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628909@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', status: 'AKTIF' });
+  const log = store.catatLogHarian(jid, { kategori: 'olahraga', ringkasan: 'Jalan kaki 15 menit', data: { durasi_menit: 15 } });
+  const llm = llmBerurutan([
+    'Oke, aku benerin jadi 20 menit ya, Mas Dimas. Makin mantap!',
+    { tool: 'ubah_log', args: { log_id: log.id, ringkasan: 'Jalan kaki 20 menit', data: { durasi_menit: 20 } } },
+    'Sudah aku benerin jadi 20 menit ya.',
+  ]);
+  await buatAgent({ store, llm }).prosesPesan({ jid, teks: 'eh salah, 20 menit deh bukan 15' });
+  assert.equal(llm.panggilan.length, 3);
+  assert.match(llm.panggilan[1].at(-1).content, /\[PESAN SISTEM\].*ubah_log/s);
+  assert.equal(store.getLogRentang(jid, 1)[0].data.durasi_menit, 20);
+
+  // User tidak mengoreksi apa pun: kalimat "aku ubah" berupa saran tidak memicu teguran
+  const llm2 = llmBerurutan(['Mantap! Besok kalau mau, aku ubah jamnya jadi lebih pagi juga bisa kok.']);
+  await buatAgent({ store, llm: llm2 }).prosesPesan({ jid, teks: 'makasih ya' });
+  assert.equal(llm2.panggilan.length, 1);
+  store.close();
+});
+
+test('jadwal: pengingat yang jamnya hari ini sudah lewat ditandai di STATE dan hasil tool, supaya AI tidak janji "nanti siang"', async () => {
+  const { buatEksekutorTools } = require('../src/tools');
+  const { buatPromptHarian } = require('../src/prompts');
+  const { jamMenitWIB } = require('../src/waktu');
+  if (jamMenitWIB() === '00:00') return;
+  const store = buatDb(':memory:');
+  const tools = buatEksekutorTools(store);
+  const jid = '628910@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', status: 'AKTIF' });
+  const lewat = await tools.tambah_jadwal({ nama_rutinitas: 'Minum air', hari_pola: 'setiap_hari', jam_wib: '00:00' }, { jid });
+  assert.match(lewat.catatan, /00:00 hari ini sudah lewat/);
+  const prompt = buatPromptHarian(store.getUser(jid), store.getJadwalUser(jid), [], [], {});
+  assert.match(prompt, /00:00 WIB .*HARI INI SUDAH LEWAT/);
+
+  // Jadwal yang masih akan datang hari ini tidak diberi tanda
+  if (jamMenitWIB() < '23:59') {
+    const nanti = await tools.tambah_jadwal({ nama_rutinitas: 'Tidur', hari_pola: 'setiap_hari', jam_wib: '23:59' }, { jid });
+    assert.equal(nanti.catatan, undefined);
+    assert.doesNotMatch(buatPromptHarian(store.getUser(jid), store.getJadwalUser(jid), [], [], {}), /23:59 WIB [^\n]*SUDAH LEWAT/);
+  }
+  store.close();
+});
