@@ -95,6 +95,11 @@ const POLA_MINTA_JEDA =
 const POLA_KLAIM_JEDA =
   /\b(?:pengingat|reminder|ingetan|jeda|pendampingan)(?:nya)?\b.{0,60}?\b(?:berhenti|stop|libur|dijeda|jeda|off|tetap\s+jalan|tetep\s+jalan|jalan\s+lagi|aktif\s+lagi|nyala\s+lagi|lanjut|mulai|sampai|baru|batal)\b|\b(?:udah|sudah|aku|saya)\s+(?:aku\s+)?(?:jeda|jedain|betulin|benerin|koreksi|ubah|ubahin|ganti|gantiin|atur|aturin|stop|stopin|hentikan|lanjutkan|lanjutin|aktifin|aktifkan|nyalain)\b/i;
 const TOOL_JEDA = new Set(['jeda_pendampingan', 'lanjutkan_pendampingan']);
+// User mengoreksi data ("eh salah, 20 menit deh bukan 15", "maksudku jam 7", "ralat")
+const POLA_MINTA_KOREKSI = /\b(?:salah|bukan|maksud(?:ku|nya)?|ralat|koreksi|keliru|harusnya|seharusnya|ganti(?:in)?|ubah(?:in)?|benerin|betulin|revisi)\b/i;
+// Balasan yang menyatakan data sudah dibetulkan ("oke, aku benerin jadi 20 menit ya", "udah aku ubah")
+const POLA_KLAIM_KOREKSI =
+  /\b(?:udah|sudah|aku|saya)\s+(?:aku\s+|ku)?(?:benerin|betulin|perbaiki|perbaikin|koreksi|ubah|ubahin|ganti|gantiin|revisi|ralat|update|edit)\b|\b(?:udah|sudah|berhasil)\s+(?:di|ke)?(?:benerin|betulin|perbaiki|koreksi|ubah|ganti|revisi|update|edit)\b/i;
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
 const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
 
@@ -465,6 +470,13 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
       );
     }
     const adaPencatatSukses = [...toolSukses].some((n) => TOOL_PENCATAT.has(n));
+    if (!adaPencatatSukses && POLA_MINTA_KOREKSI.test(teksUser) && adaKlaim(isi, [POLA_KLAIM_KOREKSI])) {
+      return (
+        '[PESAN SISTEM] Kamu barusan menyatakan sudah membetulkan/mengubah data, padahal belum ada tool yang dipanggil di giliran ini, jadi datanya BELUM berubah. ' +
+        'Jika user mengoreksi catatan, panggil `ubah_log` SEKARANG (pakai [ID x] dari LOG 7 HARI TERAKHIR di STATE), atau `hapus_log` kalau catatannya harus dibuang. ' +
+        'Jika yang dikoreksi rencana atau jadwal, pakai `perbarui_plan`, `tambah_jadwal`, atau `hapus_jadwal`. Jika tidak ada yang perlu diubah, tulis ulang jawabanmu tanpa mengklaim sudah membetulkan. Jangan sebut pesan sistem ini.'
+      );
+    }
     const adaBacaData = [...toolSukses].some((n) => TOOL_BACA_DATA.has(n));
     if (adaPencatatSukses || adaBacaData || !POLA_KLAIM_TERCATAT.test(isi)) return null;
     return (
