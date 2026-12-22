@@ -1048,7 +1048,7 @@ function llmTakBolehDipanggil() {
   };
 }
 
-test('db: migrasi v1 -> v2 menambah kolom jeda_sampai tanpa menghilangkan data, plus cadangan sebelum migrasi', () => {
+test('db: migrasi v1 -> v3 menambah kolom jeda & penanda sapaan tanpa menghilangkan data, plus cadangan sebelum migrasi', () => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
@@ -1057,10 +1057,12 @@ test('db: migrasi v1 -> v2 menambah kolom jeda_sampai tanpa menghilangkan data, 
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'es-migrasi-'));
   const lokasi = path.join(folder, 'bot.db');
   try {
-    // Bentuk DB lama: skema v1 tanpa kolom jeda_sampai
+    // Bentuk DB lama: skema v1 tanpa kolom tambahan
     buatDb(lokasi).close();
     const mentah = new Database(lokasi);
-    mentah.exec('ALTER TABLE users DROP COLUMN jeda_sampai');
+    for (const kolom of ['jeda_sampai', 'terakhir_sapa_kendor', 'terakhir_sapa_onboarding']) {
+      mentah.exec(`ALTER TABLE users DROP COLUMN ${kolom}`);
+    }
     mentah.pragma('user_version = 1');
     mentah
       .prepare("INSERT INTO users (jid, nama, status, gaya_bahasa, dibuat_pada, diperbarui_pada) VALUES ('lama@s.whatsapp.net', 'Lama', 'AKTIF', 'santai', 'x', 'x')")
@@ -1068,10 +1070,13 @@ test('db: migrasi v1 -> v2 menambah kolom jeda_sampai tanpa menghilangkan data, 
     mentah.close();
 
     const store = buatDb(lokasi);
-    assert.equal(store.db.pragma('user_version', { simple: true }), 2);
-    assert.ok(store.db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'jeda_sampai'));
+    assert.equal(store.db.pragma('user_version', { simple: true }), 3);
+    const kolomUsers = store.db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+    for (const kolom of ['jeda_sampai', 'terakhir_sapa_kendor', 'terakhir_sapa_onboarding']) {
+      assert.ok(kolomUsers.includes(kolom), kolom);
+    }
     assert.equal(store.getUser('lama@s.whatsapp.net').nama, 'Lama');
-    assert.ok(fs.readdirSync(path.join(folder, 'backups')).some((f) => f.startsWith('sebelum-migrasi-v2')));
+    assert.ok(fs.readdirSync(path.join(folder, 'backups')).some((f) => f.startsWith('sebelum-migrasi-v3')));
     store.close();
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
@@ -1103,6 +1108,7 @@ test('tools: jeda pendampingan menghentikan pengingat & alert kendor, lanjut men
   const sekarang = new Date();
   store.updateUser(jid, { nama: 'Dewi', status: 'AKTIF' });
   store.tambahJadwalUser(jid, { nama_rutinitas: 'Jalan sore', hari_pola: 'setiap_hari', jam_wib: jamMenitWIB(sekarang) });
+  store.db.prepare('UPDATE jadwal_user SET terakhir_terkirim = NULL').run(); // stabil walau menit berganti di tengah test
   const undangan = store.buatUndanganTeamHore(jid, { namaSupporter: 'Sari', batasHariKendor: 3 });
   store.aktivasiTeamHore(undangan.kode_undangan, supJid);
 
@@ -1390,4 +1396,245 @@ test('prompt harian: ID log tampil untuk koreksi, status jeda tampil di STATE', 
 
   const aktif = buatPromptHarian({ ...user, jeda_sampai: '2020-01-01' }, [], logs, [], { catatOtomatis: true });
   assert.doesNotMatch(aktif, /SEDANG JEDA/);
+});
+
+// ========== SCHEDULER: SUSULAN, KONTEKS, SAPAAN, ZONA WAKTU ==========
+
+const SATU_HARI_MS = 24 * 60 * 60 * 1000;
+
+function llmPencatat(balasan = 'Halo, waktunya rutinitas sehatmu ya.') {
+  const panggilan = [];
+  return {
+    panggilan,
+    async panggilChat(arg) {
+      panggilan.push(arg);
+      const isi = typeof balasan === 'function' ? balasan(arg) : balasan;
+      return { choices: [{ message: { role: 'assistant', content: isi } }] };
+    },
+  };
+}
+
+function buatSchedulerUji(store, llm) {
+  const terkirim = [];
+  const scheduler = buatScheduler({ store, llm, kirimPesan: async (jid, pesan) => terkirim.push({ jid, pesan }) });
+  return { scheduler, terkirim };
+}
+
+test('scheduler: pengingat yang terlewat disusulkan sampai 30 menit, tidak dobel, dan jadwal baru yang jamnya lewat mulai besok', async () => {
+  const { tanggalHariIniISO, jamMenitWIB } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const jid = '628800@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Eka', status: 'AKTIF' });
+  store.gantiSemuaJadwalUser(jid, [
+    { nama_rutinitas: 'Jalan pagi', hari_pola: 'setiap_hari', jam_wib: '07:00' },
+    { nama_rutinitas: 'Peregangan', hari_pola: 'setiap_hari', jam_wib: '06:00' },
+  ]);
+  store.db.prepare('UPDATE jadwal_user SET terakhir_terkirim = NULL').run();
+  const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat());
+
+  // 07:20: jadwal 07:00 masih disusulkan, 06:00 sudah lewat jendela
+  assert.equal(await scheduler.jalankanCekPengingat(new Date('2026-12-21T07:20:00+07:00')), 1);
+  assert.equal(await scheduler.jalankanCekPengingat(new Date('2026-12-21T07:25:00+07:00')), 0);
+  assert.equal(terkirim.length, 1);
+
+  // Jadwal yang dibuat setelah jamnya lewat tidak langsung dikirim hari ini
+  if (jamMenitWIB() !== '00:00') {
+    const j = store.tambahJadwalUser(jid, { nama_rutinitas: 'Minum air', hari_pola: 'setiap_hari', jam_wib: '00:00' });
+    assert.equal(j.terakhir_terkirim, tanggalHariIniISO());
+  }
+  store.close();
+});
+
+test('scheduler: pengingat sadar konteks (izin dilewati tanpa AI, SKIP tidak dikirim, prompt memuat catatan & obrolan)', async () => {
+  const { tanggalISO } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const jid = '628801@s.whatsapp.net';
+  const pagi = new Date('2026-12-21T07:00:00+07:00');
+  const tgl = tanggalISO(pagi);
+  store.updateUser(jid, { nama: 'Eka', status: 'AKTIF' });
+  store.tambahJadwalUser(jid, { nama_rutinitas: 'Jalan pagi', hari_pola: 'setiap_hari', jam_wib: '07:00' });
+  store.db.prepare('UPDATE jadwal_user SET terakhir_terkirim = NULL').run();
+
+  // 1. Sudah izin hari ini -> dilewati tanpa panggil AI, dan ditandai supaya tidak dicoba lagi
+  const llmIzin = llmPencatat();
+  store.catatLogHarian(jid, { tanggal: tgl, kategori: 'izin', ringkasan: 'Lagi demam' });
+  const uji1 = buatSchedulerUji(store, llmIzin);
+  assert.equal(await uji1.scheduler.jalankanCekPengingat(pagi), 0);
+  assert.equal(llmIzin.panggilan.length, 0);
+  assert.equal(store.getJadwalUser(jid)[0].terakhir_terkirim, tgl);
+
+  // 2. AI menjawab SKIP (misal user baru cerita berhalangan) -> tidak dikirim
+  store.db.prepare('DELETE FROM log_harian').run();
+  store.db.prepare('UPDATE jadwal_user SET terakhir_terkirim = NULL').run();
+  store.catatLogHarian(jid, { tanggal: tgl, kategori: 'olahraga', ringkasan: 'Jalan pagi 20 menit' });
+  store.tambahHistory(jid, 'user', 'hari ini aku nemenin ibu di rumah sakit');
+  const llmSkip = llmPencatat('SKIP');
+  const uji2 = buatSchedulerUji(store, llmSkip);
+  assert.equal(await uji2.scheduler.jalankanCekPengingat(pagi), 0);
+  assert.equal(uji2.terkirim.length, 0);
+  const prompt = llmSkip.panggilan[0].messages[0].content;
+  assert.match(prompt, /Catatan user hari ini: \[olahraga\] Jalan pagi 20 menit/);
+  assert.match(prompt, /User: hari ini aku nemenin ibu di rumah sakit/);
+  assert.match(prompt, /balas persis: SKIP/);
+  store.close();
+});
+
+test('zona waktu: pengingat mengikuti WITA/WIT user, zona ditebak dari domisili, dan tampil di prompt & kartu', async () => {
+  const { terapkanUpdateProfil } = require('../src/tools');
+  const { buatPromptHarian } = require('../src/prompts');
+  const { buatKartuRencana } = require('../src/kartu');
+  const store = buatDb(':memory:');
+  const bali = '628802@s.whatsapp.net';
+  const jakarta = '628803@s.whatsapp.net';
+  store.updateUser(bali, { nama: 'Komang', status: 'AKTIF' });
+  store.updateUser(jakarta, { nama: 'Rani', status: 'AKTIF' });
+
+  terapkanUpdateProfil(store, bali, { domisili: 'Denpasar, Bali' });
+  assert.equal(store.getUser(bali).profil.zona_waktu, 'WITA');
+  terapkanUpdateProfil(store, jakarta, { domisili: 'Kalimantan' }); // ambigu -> tidak ditebak
+  assert.equal(store.getUser(jakarta).profil.zona_waktu, undefined);
+
+  for (const jid of [bali, jakarta]) {
+    store.tambahJadwalUser(jid, { nama_rutinitas: 'Jalan pagi', hari_pola: 'setiap_hari', jam_wib: '07:00' });
+  }
+  store.db.prepare('UPDATE jadwal_user SET terakhir_terkirim = NULL').run();
+  const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat());
+
+  // 06:00 WIB = 07:00 WITA -> hanya user Bali
+  assert.equal(await scheduler.jalankanCekPengingat(new Date('2026-12-21T06:00:00+07:00')), 1);
+  assert.equal(terkirim[0].jid, bali);
+  // 07:00 WIB -> user Jakarta; user Bali tidak dobel
+  assert.equal(await scheduler.jalankanCekPengingat(new Date('2026-12-21T07:00:00+07:00')), 1);
+  assert.equal(terkirim[1].jid, jakarta);
+
+  // Zona yang disebut user menang atas tebakan domisili
+  terapkanUpdateProfil(store, bali, { domisili: 'Bali', zona_waktu: 'wit' });
+  assert.equal(store.getUser(bali).profil.zona_waktu, 'WIT');
+
+  const userBali = { ...store.getUser(bali), profil: { ...store.getUser(bali).profil, zona_waktu: 'WITA' } };
+  const prompt = buatPromptHarian(userBali, store.getJadwalUser(bali), [], [], { catatOtomatis: true });
+  assert.match(prompt, /ZONA WAKTU USER: WITA/);
+  assert.match(prompt, /07:00 WITA \(setiap_hari\)/);
+  assert.match(prompt, /WAKTU SEKARANG \(waktu lokal user\): .* WITA/);
+  const kartu = buatKartuRencana({ ...userBali, plan: { ringkasan_plan: 'Jalan pagi' } }, store.getJadwalUser(bali));
+  assert.match(kartu, /07:00 WITA, tiap hari: Jalan pagi/);
+  store.close();
+});
+
+test('scheduler: sapa lembut member yang mulai sepi, sekali per masa sepi, dan tidak saat jeda', async () => {
+  const { tanggalISO } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const jid = '628804@s.whatsapp.net';
+  const nanti = (hari) => new Date(Date.now() + hari * SATU_HARI_MS);
+  store.updateUser(jid, { nama: 'Eka', status: 'AKTIF', terakhir_interaksi: tanggalISO(nanti(0)) });
+  const llm = llmPencatat('Halo Eka, gimana kabarnya? Mau mulai lagi dari jalan 5 menit dulu?');
+  const { scheduler, terkirim } = buatSchedulerUji(store, llm);
+
+  assert.equal(await scheduler.jalankanSapaKendor(nanti(1)), 0); // baru 1 hari
+  assert.equal(await scheduler.jalankanSapaKendor(nanti(2)), 1); // 2 hari = sehari sebelum batas Team Hore (3)
+  assert.match(llm.panggilan[0].messages[0].content, /sudah 2 hari user belum ada kabar/);
+  assert.equal(await scheduler.jalankanSapaKendor(nanti(3)), 0); // masa sepi yang sama tidak disapa lagi
+  assert.equal(terkirim.length, 1);
+  assert.match(store.getHistory(jid).at(-1).content, /Mau mulai lagi/);
+
+  // User aktif lagi lalu sepi lagi -> boleh disapa lagi
+  store.catatLogHarian(jid, { tanggal: tanggalISO(nanti(3)), kategori: 'olahraga', ringkasan: 'Jalan 10 menit' });
+  assert.equal(await scheduler.jalankanSapaKendor(nanti(5)), 1);
+
+  // Sedang jeda -> tidak disapa
+  store.updateUser(jid, { jeda_sampai: tanggalISO(nanti(30)) });
+  assert.equal(await scheduler.jalankanSapaKendor(nanti(10)), 0);
+
+  // AI gagal -> pesan cadangan tetap menawarkan jeda
+  store.updateUser(jid, { jeda_sampai: null, terakhir_sapa_kendor: null });
+  const gagal = buatSchedulerUji(store, { panggilChat: async () => { throw new Error('down'); } });
+  assert.equal(await gagal.scheduler.jalankanSapaKendor(nanti(10)), 1);
+  assert.match(gagal.terkirim[0].pesan, /jeda dulu/);
+  store.close();
+});
+
+test('scheduler: onboarding yang terhenti disapa sekali saja, kecuali user jelas tidak mau lanjut', async () => {
+  const { tanggalISO } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const nanti = (hari) => new Date(Date.now() + hari * SATU_HARI_MS);
+  const aktifTerhenti = '628805@s.whatsapp.net';
+  const tolak = '628806@s.whatsapp.net';
+  const lamaSekali = '628807@s.whatsapp.net';
+  const tanpaObrolan = '628808@s.whatsapp.net';
+  for (const jid of [aktifTerhenti, tolak, lamaSekali, tanpaObrolan]) {
+    store.pastikanUser(jid);
+    store.updateUser(jid, { terakhir_interaksi: tanggalISO(nanti(0)) });
+  }
+  store.updateUser(lamaSekali, { terakhir_interaksi: tanggalISO(nanti(-20)) });
+  store.tambahHistory(aktifTerhenti, 'assistant', 'Kalau jam tidurmu biasanya gimana?');
+  store.tambahHistory(tolak, 'user', 'stop dulu ya, nanti aku yang kabarin');
+  store.tambahHistory(lamaSekali, 'user', 'halo');
+
+  const llm = llmPencatat(({ messages }) =>
+    /nanti aku yang kabarin/.test(messages[0].content) ? 'SKIP' : 'Halo! Kemarin kita lagi bahas jam tidur, lanjut kapan aja ya.',
+  );
+  const { scheduler, terkirim } = buatSchedulerUji(store, llm);
+
+  assert.equal(await scheduler.jalankanSapaOnboarding(nanti(2)), 1);
+  assert.deepEqual(terkirim.map((t) => t.jid), [aktifTerhenti]);
+  assert.ok(store.getUser(tolak).terakhir_sapa_onboarding); // SKIP tetap ditandai, tidak dicoba lagi
+  assert.equal(store.getUser(lamaSekali).terakhir_sapa_onboarding, null); // > 14 hari: dibiarkan
+  assert.equal(await scheduler.jalankanSapaOnboarding(nanti(3)), 0); // tidak pernah dua kali
+  store.close();
+});
+
+test('scheduler: rekap mingguan dilewati untuk rencana yang baru berjalan, dan hari izin bukan hari aktif', async () => {
+  const { tanggalISO } = require('../src/waktu');
+  const { buatPromptEvaluasiMingguan } = require('../src/prompts');
+  const store = buatDb(':memory:');
+  const baru = '628809@s.whatsapp.net';
+  const lama = '628810@s.whatsapp.net';
+  const minggu = new Date('2026-12-20T19:30:00+07:00');
+  store.updateUser(baru, { nama: 'Baru', status: 'AKTIF', plan: { ringkasan_plan: 'x', disetujui_pada: '2026-12-18' } });
+  store.updateUser(lama, { nama: 'Lama', status: 'AKTIF', plan: { ringkasan_plan: 'x', disetujui_pada: '2026-12-01' } });
+  store.catatLogHarian(lama, { tanggal: '2026-12-18', kategori: 'olahraga', ringkasan: 'Jalan 20 menit' });
+  store.catatLogHarian(lama, { tanggal: '2026-12-19', kategori: 'izin', ringkasan: 'Demam' });
+
+  const ringkasan = store.hitungRingkasanKonsistensi(lama, 7, tanggalISO(minggu));
+  assert.equal(ringkasan.hariTercatat, 1);
+  assert.equal(ringkasan.hariIzin, 1);
+  assert.match(buatPromptEvaluasiMingguan(store.getUser(lama), ringkasan, []), /1 hari izin/);
+
+  const supBaru = '628811@s.whatsapp.net';
+  const undangan = store.buatUndanganTeamHore(baru, { namaSupporter: 'Tari' });
+  store.aktivasiTeamHore(undangan.kode_undangan, supBaru);
+
+  const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat('Evaluasi mingguan kamu...'));
+  assert.deepEqual(await scheduler.jalankanRekapMingguan(minggu), { totalMember: 1, totalHore: 0 });
+  assert.deepEqual(terkirim.map((t) => t.jid), [lama]);
+  store.close();
+});
+
+test('scheduler: tugas harian jalan sekali setelah jamnya, disusulkan maks 2 jam, dan Team Hore tidak dikabari kalau member masih ngobrol', async () => {
+  const { tanggalISO } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const member = '628812@s.whatsapp.net';
+  const sup = '628813@s.whatsapp.net';
+  const nanti = (hari, jam) => new Date(`${tanggalISO(new Date(Date.now() + hari * SATU_HARI_MS))}T${jam}:00+07:00`);
+  store.updateUser(member, { nama: 'Eka', status: 'AKTIF', terakhir_interaksi: tanggalISO(nanti(0, '12:00')) });
+  const undangan = store.buatUndanganTeamHore(member, { namaSupporter: 'Sari', batasHariKendor: 3 });
+  store.aktivasiTeamHore(undangan.kode_undangan, sup);
+
+  // Hari ke-2, 23:00 (lewat 2 jam dari 20:30) -> tidak disusulkan, biar tidak kirim larut malam
+  const uji1 = buatSchedulerUji(store, llmPencatat('Halo Eka, gimana kabarnya?'));
+  await uji1.scheduler.jalankanPutaran(nanti(2, '23:00'));
+  assert.equal(uji1.terkirim.length, 0);
+
+  // Hari ke-2, 21:00 -> sapa member; putaran berikutnya di hari yang sama tidak mengulang
+  const uji2 = buatSchedulerUji(store, llmPencatat('Halo Eka, gimana kabarnya?'));
+  await uji2.scheduler.jalankanPutaran(nanti(2, '21:00'));
+  await uji2.scheduler.jalankanPutaran(nanti(2, '21:01'));
+  assert.deepEqual(uji2.terkirim.map((t) => t.jid), [member]);
+
+  // Member membalas di hari ke-3 tanpa lapor aktivitas -> hari ke-4 Team Hore belum dikabari
+  store.updateUser(member, { terakhir_interaksi: tanggalISO(nanti(3, '12:00')) });
+  assert.equal(await uji2.scheduler.jalankanCekKendorTeamHore(nanti(4, '20:30')), 0);
+  // Diam 3 hari setelahnya -> baru dikabari
+  assert.equal(await uji2.scheduler.jalankanCekKendorTeamHore(nanti(6, '20:30')), 1);
+  store.close();
 });
