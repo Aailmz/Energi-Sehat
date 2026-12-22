@@ -1,23 +1,53 @@
 # Bot Energi Sehat
 
-Asisten pribadi berbasis WhatsApp (1-on-1) untuk membantu menjaga konsistensi kebiasaan hidup sehat. Program, jadwal pengingat, hingga gaya bicara dibuat 100% custom per orang.
+Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari Energi Sehat**, yang membantu menyusun rencana kebiasaan sehat sesuai keseharian user, mengingatkan di jam yang user pilih, dan mencatat progres lewat chat, voice note, atau foto.
 
-## Fitur Utama
-- **Onboarding "Grill Me" (10–15 menit):** Menggunakan model AI pintar (`AI_MODEL_SMART`) untuk menggali target kesehatan, kesibukan harian, alat yang dimiliki, hambatan, dan preferensi bahasa, lalu menyusun *daily plan* & jadwal pengingat sampai disetujui.
-- **Custom Bahasa & Gaya Bicara:** Default formal & tegas (*firm*) seperti personal trainer, tapi user bisa meminta bahasa daerah, santai/gaul, dll kapan saja.
-- **Pendampingan Harian Hemat Biaya:** Setelah plan aktif, otomatis pindah ke model cepat & hemat (`AI_MODEL_CHEAP`) untuk pengingat custom, check-in, dan pencatatan log harian.
-- **Support Voice Note & Foto:** Menggunakan model multimodal (`AI_MODEL_MEDIA`, misal Gemini Flash di Sumopod) untuk transkrip Voice Note dan membaca foto (estimasi kalori makanan, layar tensi, timbangan, ringkasan olahraga).
-- **Fitur Team Hore:** Member bisa mengundang kawan/saudara lewat link `wa.me` siap forward. Team Hore menerima update konsistensi mingguan dan notifikasi otomatis jika member mulai kendor (angka medis sensitif tetap privat).
-- **Evaluasi Mingguan:** Setiap Minggu malam bot merangkum progres 7 hari terakhir (pakai `AI_MODEL_SMART`) dan menawarkan penyesuaian plan.
+## Karakter Esti
+- **Hangat, sabar, dan suportif**, seperti teman yang paham kesehatan. Bukan personal trainer yang galak, bukan dokter, bukan robot pengingat. Tidak menghakimi saat user bolong.
+- Nama Esti hanya disebut sekali di sapaan pembuka. Kalau ditanya, Esti jujur bahwa dia asisten AI.
+- Memanggil user dengan sopan sesuai pilihannya (Mas/Mbak/Kak/Pak/Bu + nama). Gaya bahasa bisa diubah kapan saja, misalnya bahasa daerah atau lebih santai.
+- **Pertanyaan kesehatan tetap dijawab** secara edukatif (angka normal, penyebab umum, tips aman, tanda harus ke dokter) dengan disclaimer ringan. Esti tidak memberi diagnosis pasti, tidak mengubah dosis obat, dan **tidak pernah menulis link**.
+- **Tanda bahaya** (nyeri dada, gejala stroke, sesak berat, pingsan/kejang, perdarahan, keinginan menyakiti diri, tensi atau gula darah ekstrem) dideteksi otomatis. Esti lalu mengutamakan arahan ke IGD atau 119/112.
+
+## Alur User
+1. **Kenalan.** Sapaan pembuka, tanya panggilan, lalu ngobrol santai soal keseharian, tidur, makan, dan kondisi fisik. Jenis kelamin dan kondisi fisik/cedera wajib diketahui sebelum rencana disimpan.
+2. **Refleksi.** Esti merangkum pola hidup user, memberi insight, lalu user memilih fokus yang mau dibenahi duluan.
+3. **Susun rencana.** Esti menjelaskan kenapa, bagaimana caranya, dan Plan B, lalu menyepakati jam pengingat. Setelah disimpan, user langsung menerima **kartu ringkasan rencana** (fokus, langkah, Plan B, kebiasaan pendukung, hal yang perlu diperhatikan, jadwal pengingat).
+4. **Harian.** User lapor kapan saja. Esti mencatat, memberi 1 insight, dan menyesuaikan rencana bila perlu.
+
+## Fitur
+- **Model AI bertingkat:** `AI_MODEL_SMART` untuk onboarding & evaluasi mingguan, `AI_MODEL_CHEAP` untuk obrolan harian, pengingat, dan sapaan, serta `AI_MODEL_MEDIA` untuk voice note & foto (estimasi kalori, layar tensi, timbangan).
+- **Profil otomatis:** setiap giliran, model hemat mengekstrak info baru di belakang layar (panggilan, kondisi, kebiasaan, domisili, catatan peristiwa). Ada juga `faktor_kesehatan` dinamis (stres, lembur, riwayat keluarga, gula/garam/kafein, dan lain-lain) yang digabung tanpa menghapus faktor lama. Di mode harian, Esti sesekali menggali faktor ini dengan halus.
+- **Catatan harian:** olahraga, makanan, tensi, gula darah, berat badan, rokok, tidur, air, izin. Laporan dobel tidak tercatat dua kali. Catatan yang salah bisa dikoreksi atau dihapus lewat obrolan ("tensi tadi salah, harusnya 130/90").
+- **Pengingat yang sadar konteks:**
+  - Pengingat dilewati kalau user sedang izin, dan berubah jadi apresiasi kalau rutinitasnya sudah dilakukan.
+  - Pengingat yang terlewat (misalnya bot restart) disusulkan sampai 30 menit tanpa terkirim dobel.
+  - Jadwal mengikuti **zona waktu user (WIB/WITA/WIT)**, yang ditebak dari domisili atau disebut langsung oleh user.
+- **Jeda & lanjut:** user bisa minta rehat ("jeda dulu seminggu, lagi mudik"). Selama jeda, pengingat, sapaan, rekap, dan kabar ke Team Hore berhenti. Cukup bilang "lanjut" untuk menyalakan lagi.
+- **Sapaan lembut:** member yang mulai sepi disapa sekali per masa sepi, sehari sebelum Team Hore dikabari. User yang berhenti di tengah kenalan disapa sekali saja, dan tidak disapa kalau dia jelas tidak mau lanjut.
+- **Team Hore:** member mengundang kawan/saudara lewat link `wa.me` siap forward. Team Hore menerima update konsistensi mingguan dan kabar kalau member mulai kendor. Angka medis tetap privat.
+- **Evaluasi mingguan** setiap Minggu malam. Dilewati untuk rencana yang baru berjalan kurang dari 4 hari. Hari izin tidak dihitung sebagai hari bolong.
+- **Hapus data:** user mengetik `hapus data`, lalu membalas `YA HAPUS` dalam 10 menit. Semua profil, rencana, jadwal, catatan, riwayat obrolan, dan relasi Team Hore terhapus permanen.
+- **Lapisan WhatsApp:** pesan beruntun digabung, satu user diproses berurutan (tidak paralel), mendukung voice note, foto, stiker, dokumen, dan kutipan balasan. Grup dan channel diabaikan.
+
+## Perintah Khusus User
+| Ketik | Fungsi |
+| --- | --- |
+| `hapus data` lalu `YA HAPUS` | Hapus semua data permanen (dengan konfirmasi) |
+| `HORE-XXXX-XXXX` | Aktivasi jadi Team Hore dari link undangan |
+| `berhenti team hore` | Berhenti jadi Team Hore |
+| `mulai` | Supporter yang ingin ikut didampingi untuk dirinya sendiri |
+
+Selain itu semuanya lewat obrolan biasa, misalnya "geser pengingat jadi jam 7 malam", "jeda dulu 3 hari", "rencananya diringanin dong", atau "pakai bahasa Jawa ya".
 
 ## Cara Menjalankan
 
-1. Salin `.env.example` menjadi `.env` lalu isi `AI_API_KEY`, `AI_BASE_URL`, `BOT_NAME`, dan `BOT_PHONE_NUMBER`.
+1. Salin `.env.example` menjadi `.env` lalu isi `AI_API_KEY`, `AI_BASE_URL`, `BOT_NAME`, `BOT_PERSONA_NAME`, dan `BOT_PHONE_NUMBER`.
 2. Instal dependensi:
    ```bash
    npm install
    ```
-3. Cek koneksi 3 model AI (Sumopod):
+3. Cek koneksi 3 model AI, termasuk dukungan tool calling dan output JSON:
    ```bash
    npm run cek-ai
    ```
@@ -33,3 +63,7 @@ Asisten pribadi berbasis WhatsApp (1-on-1) untuk membantu menjaga konsistensi ke
    ```bash
    npm start
    ```
+
+## Catatan Data
+- Database SQLite ada di `data/energi-sehat.db` (bisa diganti lewat `DB_PATH`). Migrasi skema berjalan otomatis saat start, dan DB lama dicadangkan dulu ke `data/backups/`.
+- Jam di kolom jadwal adalah **jam lokal user** sesuai `profil.zona_waktu` (default WIB). Tugas harian (cek kendor, rekap mingguan) memakai jam WIB dari `.env`.
