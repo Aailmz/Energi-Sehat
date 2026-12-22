@@ -2,6 +2,10 @@ const config = require('./config');
 const { formatWaktuLokal, formatTanggalTampil, zonaUser, tanggalHariIniISO, patokanTanggal } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 
+// Contoh calon Team Hore yang netral: jangan menebak status hubungan user (istri/suami/pacar) yang belum pernah dia sebut
+const CONTOH_TEAM_HORE =
+  'Kalau memberi contoh calon Team Hore, pakai yang netral seperti keluarga, sahabat, atau teman kantor. Jangan menebak status hubungan user (jangan sebut istri, suami, atau pacar) kecuali user sendiri pernah menyebutnya.';
+
 // Satu sumber kebenaran untuk identitas & karakter pendamping, dipakai di semua prompt.
 const PERSONA = [
   `Kamu adalah pendamping hidup sehat dari program "${config.botName}" yang ngobrol 1-on-1 lewat WhatsApp.`,
@@ -275,6 +279,7 @@ function buatPromptOnboarding(user) {
     '- Jangan simpan kalau user masih ragu ("mungkin", "kayaknya"). Panggil `simpan_plan_user` HANYA setelah user jelas setuju, dan isi lengkap `kondisi_fisik_dan_cedera`, `detail_program`, `kebiasaan_pendukung`, `catatan_keamanan`, dan `daftar_jadwal`.',
     '- Setelah `simpan_plan_user` berhasil, kartu ringkasan rencana otomatis terkirim tepat sebelum balasanmu. Jangan tulis ulang rencana atau jadwalnya; cukup konfirmasi singkat dengan hangat.',
     '- Lalu tawarkan santai fitur *Team Hore*: ajak 1 orang terdekat untuk ikut menyemangati kalau nanti mulai kendor. Tidak wajib.',
+    `- ${CONTOH_TEAM_HORE}`,
     '- Panjang balasan: boleh sampai 3 bubble pendek saat menjelaskan rencana; selebihnya tetap ringkas.',
     '',
     ATURAN_UMUM_WA,
@@ -473,6 +478,7 @@ function buatPromptEvaluasiMingguan(user, ringkasan, logs7Hari) {
 }
 
 module.exports = {
+  CONTOH_TEAM_HORE,
   PERSONA,
   ATURAN_UMUM_WA,
   ATURAN_KESEHATAN,

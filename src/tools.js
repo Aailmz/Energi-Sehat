@@ -11,6 +11,7 @@ const {
 } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { buatKartuRencana } = require('./kartu');
+const { CONTOH_TEAM_HORE } = require('./prompts');
 
 /**
  * Catatan untuk AI kalau ada jadwal yang jamnya hari ini sudah lewat saat dibuat (baru mulai di hari terjadwal berikutnya),
@@ -288,7 +289,7 @@ const TOOLS_ONBOARDING = [
     'Buat kode undangan dan template pesan WhatsApp siap forward untuk mengundang kawan/saudara menjadi Team Hore.',
     {
       nama_supporter: { type: 'string', description: 'Nama calon Team Hore jika disebutkan user.' },
-      hubungan: { type: 'string', description: 'Hubungan dengan user, misal "istri", "sahabat", "adik".' },
+      hubungan: { type: 'string', description: 'Hubungan dengan user sesuai kata user sendiri, misal "kakak", "sahabat", "teman kantor".' },
     },
   ),
 ];
@@ -399,7 +400,7 @@ const TOOLS_HARIAN = [
     'Buat kode undangan dan template pesan WhatsApp siap forward untuk mengundang Team Hore baru.',
     {
       nama_supporter: { type: 'string', description: 'Nama calon Team Hore jika disebutkan.' },
-      hubungan: { type: 'string', description: 'Hubungan dengan user, misal "pasangan", "teman".' },
+      hubungan: { type: 'string', description: 'Hubungan dengan user sesuai kata user sendiri, misal "kakak", "sahabat", "teman kantor".' },
     },
   ),
   fn(
@@ -679,7 +680,7 @@ function buatEksekutorTools(store) {
         catatan:
           catatanJadwalLewat(jadwals, zonaUser(userBaru)) +
           'Kartu ringkasan rencana (fokus, langkah, Plan B, jadwal pengingat) otomatis terkirim tepat SEBELUM balasanmu. ' +
-          'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"), lalu tawarkan Team Hore. Kartunya sudah makan 1 bubble, jadi balasanmu maksimal 2 paragraf pendek.',
+          'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"), lalu tawarkan Team Hore. Kartunya sudah makan 1 bubble, jadi balasanmu maksimal 2 paragraf pendek. ' + CONTOH_TEAM_HORE,
       };
     },
 
