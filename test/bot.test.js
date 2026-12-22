@@ -112,19 +112,117 @@ test('tools: tambah_jadwal memberi pesan error yang bisa diperbaiki AI', async (
   store.close();
 });
 
-test('agent: sapaan pertama singkat langsung kirim sambutan lengkap Energi Sehat + 10-15 menit + VN', async () => {
+test('agent: sapaan pertama Esti dari Energi Sehat, sebut manfaat & privasi, lalu tanya panggilan', async () => {
   const store = buatDb(':memory:');
   const agent = buatAgent({
     store,
     llm: { panggilChat: async () => { throw new Error('tidak perlu panggil LLM untuk sapaan singkat pertama'); } },
   });
 
-  const balasan = await agent.prosesPesan({ jid: '6280001@s.whatsapp.net', teks: 'p', namaPengirim: 'Budi' });
-  assert.equal(balasan.length, 2); // 2 bubble terpisah
-  assert.match(balasan[0], /Energi Sehat/i);
-  assert.match(balasan[0], /10–15 menit/i);
-  assert.match(balasan[0], /Voice Note/i);
-  assert.equal(store.getHistory('6280001@s.whatsapp.net').length, 2);
+  const jid = '6280001@s.whatsapp.net';
+  const balasan = await agent.prosesPesan({ jid, teks: 'p', namaPengirim: '~Budi 🔥' });
+  assert.equal(balasan.length, 3); // 3 bubble terpisah
+  assert.match(balasan[0], /\*Esti\* dari \*Energi Sehat\*/);
+  assert.match(balasan[1], /voice note/i);
+  assert.match(balasan[1], /hapus/i);
+  assert.doesNotMatch(balasan.join(' '), /10.15 menit/);
+  assert.match(balasan[2], /Mas Budi, Mbak Budi/);
+  assert.equal(store.getHistory(jid).length, 2);
+
+  // pushName hanya petunjuk, belum dipakai sebagai nama resmi
+  const user = store.getUser(jid);
+  assert.equal(user.nama, null);
+  assert.equal(user.profil.nama_wa, 'Budi');
+  store.close();
+});
+
+test('agent: bersihkan pushName WA jadi calon nama panggilan', () => {
+  const { bersihkanNamaWa } = require('../src/agent');
+  assert.equal(bersihkanNamaWa('~Mirza 🔥'), 'Mirza');
+  assert.equal(bersihkanNamaWa('Mas Budi Santoso'), 'Budi');
+  assert.equal(bersihkanNamaWa('Toko Berkah Jaya'), null);
+  assert.equal(bersihkanNamaWa('🙂🙂'), null);
+  assert.equal(bersihkanNamaWa(null), null);
+});
+
+test('tools: panggilan menurunkan nama & jenis kelamin, "Kak" tetap netral', () => {
+  const { kumpulkanUpdateProfil } = require('../src/tools');
+  assert.deepEqual(kumpulkanUpdateProfil({ panggilan: 'Mas Mirza' }), { profil: { panggilan: 'Mas Mirza', jenis_kelamin: 'L' }, nama: 'Mirza' });
+  assert.deepEqual(kumpulkanUpdateProfil({ panggilan: 'Bu Rina' }), { profil: { panggilan: 'Bu Rina', jenis_kelamin: 'P' }, nama: 'Rina' });
+  assert.deepEqual(kumpulkanUpdateProfil({ panggilan: 'Kak Dina' }), { profil: { panggilan: 'Kak Dina' }, nama: 'Dina' });
+  // jenis kelamin eksplisit menang atas tebakan; nilai tak valid dibuang
+  assert.equal(kumpulkanUpdateProfil({ panggilan: 'Kak Dina', jenis_kelamin: 'p' }).profil.jenis_kelamin, 'P');
+  assert.equal(kumpulkanUpdateProfil({ jenis_kelamin: 'X' }).profil, undefined);
+});
+
+test('tools: safety gate jenis kelamin lolos kalau sudah jelas dari panggilan', async () => {
+  const store = buatDb(':memory:');
+  const { buatEksekutorTools } = require('../src/tools');
+  const tools = buatEksekutorTools(store);
+  const jid = '628780@s.whatsapp.net';
+  store.updateUser(jid, { profil: { panggilan: 'Pak Joko', kondisi_fisik_dan_cedera: 'aman' } });
+  const hasil = await tools.simpan_plan_user({ ringkasan_plan: 'Jalan sore', daftar_jadwal: [] }, { jid });
+  assert.equal(hasil.ok, true);
+  assert.equal(store.getUser(jid).profil.jenis_kelamin, 'L');
+  store.close();
+});
+
+test('persona: prompt memakai satu persona hangat, jujur soal AI, aturan medis, dan larang link', () => {
+  const { buatPromptHarian, buatPromptGrillMe, buatPromptOnboarding, buatPromptPengingat } = require('../src/prompts');
+  const user = { jid: 'x', nama: 'Rina', status: 'AKTIF', gaya_bahasa: GAYA_BAHASA_DEFAULT, profil: { panggilan: 'Bu Rina' }, plan: {} };
+  const semua = [
+    buatPromptHarian(user, [], [], []),
+    buatPromptGrillMe({ ...user, status: 'ONBOARDING' }, false),
+    buatPromptOnboarding({ ...user, status: 'ONBOARDING' }),
+    buatPromptPengingat(user, { tipe: 'PENGINGAT', nama_rutinitas: 'Jalan pagi', jam_wib: '06:00' }),
+  ];
+  for (const p of semua) {
+    assert.match(p, /hangat, sabar, suportif/);
+    assert.match(p, /asisten AI/);
+    assert.doesNotMatch(p, /personal trainer\b(?! yang galak)/i);
+    assert.doesNotMatch(p, /—/);
+  }
+  assert.match(semua[0], /PANGGILAN: Bu Rina/);
+  assert.match(semua[0], /Jangan menolak dengan alasan "aku bukan dokter"/);
+  assert.match(semua[0], /Jangan pernah menulis link/);
+});
+
+test('format: link/URL karangan dibuang dari balasan AI', () => {
+  assert.equal(rapikanJawaban('Baca di [artikel ini](https://alodokter.com/tensi-tinggi) ya.'), 'Baca di artikel ini ya.');
+  assert.equal(rapikanJawaban('Cek https://ayosehat.kemkes.go.id/abc ya'), 'Cek ya');
+});
+
+test('keselamatan: tanda bahaya terdeteksi dan instruksi keselamatan ikut ke prompt', async () => {
+  const { deteksiTandaBahaya } = require('../src/keselamatan');
+  const kode = (t) => deteksiTandaBahaya(t).map((x) => x.kode);
+  assert.deepEqual(kode('dadaku sakit kayak ditekan dari tadi'), ['NYERI_DADA']);
+  assert.deepEqual(kode('tensi tadi 190/110'), ['TENSI_KRISIS']);
+  assert.deepEqual(kode('tensi 130/85 aman kan'), []);
+  assert.deepEqual(kode('gula darahku 62, lemes'), ['GULA_RENDAH']);
+  assert.deepEqual(kode('makan gula 50 gram'), []);
+  assert.deepEqual(kode('capek banget, pengen mati rasanya'), ['MENYAKITI_DIRI']);
+  assert.deepEqual(kode('hp aku mau mati nih baterainya'), []);
+  assert.deepEqual(kode('muka ayah mencong sebelah'), ['STROKE']);
+
+  const store = buatDb(':memory:');
+  const jid = '628781@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Rina', status: 'AKTIF' });
+  let promptTerkirim = '';
+  const agent = buatAgent({
+    store,
+    llm: {
+      async panggilChat({ messages }) {
+        promptTerkirim = messages[0].content;
+        return { choices: [{ message: { role: 'assistant', content: 'Segera ke IGD ya.' } }] };
+      },
+    },
+  });
+  await agent.prosesPesan({ jid, teks: 'dadaku nyeri banget dari tadi' });
+  assert.match(promptTerkirim, /PRIORITAS KESELAMATAN/);
+  assert.match(promptTerkirim, /119/);
+
+  await agent.prosesPesan({ jid, teks: 'tadi jalan pagi 20 menit' });
+  assert.doesNotMatch(promptTerkirim, /PRIORITAS KESELAMATAN/);
   store.close();
 });
 
@@ -212,9 +310,9 @@ test('tools: progressive profiling menyimpan umur, jenis_kelamin, dan detail ber
     { jid },
   );
 
-  // Di interaksi harian selanjutnya, bot melengkapi domisili, status_keluarga, dan etnis secara diam-diam
+  // Di interaksi harian selanjutnya, bot melengkapi domisili, status_keluarga, dan kuliner daerah secara diam-diam
   await tools.perbarui_profil_user(
-    { domisili: 'Depok', pekerjaan_dan_lokasi_kerja: 'Kantor di Jakarta Selatan', status_keluarga: 'menikah, 2 anak', etnis_atau_budaya: 'Jawa' },
+    { domisili: 'Depok', pekerjaan_dan_lokasi_kerja: 'Kantor di Jakarta Selatan', status_keluarga: 'menikah, 2 anak', kuliner_daerah: 'Sering masakan Jawa yang manis' },
     { jid },
   );
 
@@ -225,7 +323,7 @@ test('tools: progressive profiling menyimpan umur, jenis_kelamin, dan detail ber
   assert.equal(u.profil.kesibukan, 'Kerja kantoran');
   assert.equal(u.profil.domisili, 'Depok');
   assert.equal(u.profil.status_keluarga, 'menikah, 2 anak');
-  assert.equal(u.profil.etnis_atau_budaya, 'Jawa');
+  assert.equal(u.profil.kuliner_daerah, 'Sering masakan Jawa yang manis');
   store.close();
 });
 
