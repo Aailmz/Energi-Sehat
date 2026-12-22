@@ -51,7 +51,11 @@ const SCHEMA_JADWAL_ITEM = {
       type: 'string',
       description: 'Jam pengingat dalam waktu lokal user (ZONA WAKTU USER di STATE), format 24 jam HH:MM saja tanpa teks lain, misal "06:30" atau "20:00" (jam 7 malam = "19:00").',
     },
-    tipe: { type: 'string', enum: ['PENGINGAT', 'CHECKIN'], description: 'PENGINGAT untuk mulai aktivitas, CHECKIN untuk evaluasi/lapor.' },
+    tipe: {
+      type: 'string',
+      enum: ['PENGINGAT', 'CHECKIN'],
+      description: 'PENGINGAT untuk mulai aktivitas (default). CHECKIN hanya kalau user sendiri minta ditanyai kabar atau diminta lapor di jam tertentu.',
+    },
     konteks: { type: 'string', description: 'Catatan singkat untuk pesan pengingat, misal "siapkan sepatu dan minum air putih dulu".' },
   },
   required: ['nama_rutinitas', 'hari_pola', 'jam_wib'],
@@ -271,7 +275,10 @@ const TOOLS_ONBOARDING = [
       daftar_jadwal: {
         type: 'array',
         items: SCHEMA_JADWAL_ITEM,
-        description: 'Daftar jadwal pengingat dan check-in harian/mingguan yang sudah disetujui user.',
+        description:
+          'HANYA pengingat yang diminta atau disetujui user di obrolan (biasanya cukup 1 rutinitas utama). ' +
+          'Jangan menambah check-in, evaluasi, atau jadwal lain yang tidak pernah dibahas. ' +
+          'Kalau user minta langsung dibuatkan tanpa menyebut jam, pakai satu jam yang paling masuk akal dari obrolan dan sebutkan di balasan bahwa jamnya bisa diganti.',
       },
     },
     ['ringkasan_plan', 'daftar_jadwal'],
