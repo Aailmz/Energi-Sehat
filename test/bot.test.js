@@ -1738,3 +1738,58 @@ test('ekstraktor: teks profil digabung tanpa menimpa info lama, koreksi lewat "g
   assert.match(llm.panggilan[0].messages[0].content, /objek "ganti"/);
   store.close();
 });
+
+function llmBerurutan(langkah) {
+  const panggilan = [];
+  return {
+    panggilan,
+    async panggilChat(arg) {
+      panggilan.push(JSON.parse(JSON.stringify(arg.messages)));
+      const l = langkah[Math.min(panggilan.length - 1, langkah.length - 1)];
+      const message = typeof l === 'string'
+        ? { role: 'assistant', content: l }
+        : { role: 'assistant', content: null, tool_calls: [{ id: `tc_${panggilan.length}`, type: 'function', function: { name: l.tool, arguments: JSON.stringify(l.args) } }] };
+      return { choices: [{ message }] };
+    },
+  };
+}
+
+test('agent: janji "nanti aku ingetin" saat susun rencana tanpa simpan_plan_user ditegur sampai rencana benar-benar tersimpan', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628901@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'lutut kiri pernah cedera', _tahap: 'SUSUN_RENCANA' } });
+  const llm = llmBerurutan([
+    'Sip, mantap! Nanti aku ingetin pas jamnya ya, Mas Dimas.',
+    { tool: 'simpan_plan_user', args: { ringkasan_plan: 'Jalan siang 15 menit', daftar_jadwal: [{ nama_rutinitas: 'Jalan siang', hari_pola: 'hari_kerja', jam_wib: '12:30' }] } },
+    'Siap, ringkasannya di atas ya. Mau ajak 1 orang jadi Team Hore?',
+  ]);
+  const agent = buatAgent({ store, llm });
+  const balasan = await agent.prosesPesan({ jid, teks: 'boleh setuju, jam 12.30 senin sampe jumat ya' });
+  assert.equal(llm.panggilan.length, 3);
+  assert.match(llm.panggilan[1].at(-1).content, /\[PESAN SISTEM\].*BELUM aktif/s);
+  assert.equal(store.getUser(jid).status, 'AKTIF');
+  assert.match(balasan[0], /Rencana Dimas/);
+  store.close();
+});
+
+test('agent: harian, user minta diingatkan tapi AI cuma berjanji tanpa tambah_jadwal -> ditegur; tanpa permintaan tidak ditegur', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628902@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', status: 'AKTIF' });
+  const llm = llmBerurutan([
+    'Siap, nanti aku ingetin jam 3 sore ya!',
+    { tool: 'tambah_jadwal', args: { nama_rutinitas: 'Minum air', hari_pola: 'setiap_hari', jam_wib: '15:00' } },
+    'Beres, pengingat minum air jam 15:00 tiap hari sudah terpasang.',
+  ]);
+  const agent = buatAgent({ store, llm });
+  await agent.prosesPesan({ jid, teks: 'ingetin aku minum air jam 3 sore ya' });
+  assert.equal(llm.panggilan.length, 3);
+  assert.equal(store.getJadwalUser(jid).length, 1);
+
+  // Ucapan biasa tanpa minta pengingat: janji soal jadwal yang sudah ada tidak memicu teguran
+  const llm2 = llmBerurutan(['Sama-sama! Besok nanti aku ingetin lagi jam 3 ya.']);
+  const agent2 = buatAgent({ store, llm: llm2 });
+  await agent2.prosesPesan({ jid, teks: 'makasih ya' });
+  assert.equal(llm2.panggilan.length, 1);
+  store.close();
+});
