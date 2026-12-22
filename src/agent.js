@@ -68,6 +68,11 @@ const BALASAN_DATA_TERHAPUS =
   'Beres, semua datamu sudah aku hapus. Makasih ya udah pernah ngobrol bareng aku. Kalau suatu saat mau mulai lagi, sapa aja, nanti kita kenalan dari awal.';
 
 const POLA_KLAIM_PLAN_TERSIMPAN = /\b(?:rencana(?:nya)?|plan(?:nya)?|jadwal(?:nya)?|program(?:nya)?)\b.{0,40}\b(?:sudah|udah|telah|resmi)\b.{0,25}\b(?:simpan|catat|catet|kunci|aktif|jadwalkan)\b|\b(?:sudah|udah|telah)\s+(?:aku|saya)\s+(?:simpan|catat|catet|kunci|aktifkan)\b/i;
+// Janji akan mengingatkan ("nanti aku ingetin pas jamnya") = klaim pengingat aktif, padahal bisa saja belum tersimpan
+const POLA_JANJI_INGATKAN =
+  /\b(?:nanti|ntar|besok|siap)\s+(?:aku|saya|ku)\s*(?:yang\s+)?(?:ingetin|ingatin|ingatkan|ingetkan|kabarin|colek)\b|\b(?:aku|saya)\s+(?:bakal|akan)\s+(?:ingetin|ingatin|ingatkan|ingetkan)\b/i;
+const POLA_MINTA_INGATKAN = /\b(?:ingetin|ingatin|ingatkan|ingetkan|reminder|pengingat|alarm)\b/i;
+const TOOL_JADWAL = new Set(['tambah_jadwal', 'hapus_jadwal', 'simpan_plan_user']);
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
 const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
 
@@ -356,7 +361,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
    * Jalankan percakapan dengan AI (termasuk eksekusi tool & pengaman anti-klaim palsu).
    * Mengembalikan { isi } jika ada balasan final, atau { gagal: string[] } berisi pesan maaf.
    */
-  async function jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks }) {
+  async function jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks, teksUser = '' }) {
     const isOnboarding = tahap !== 'HARIAN';
     const toolSukses = new Set();
     let sudahTegurKlaim = false;
@@ -387,7 +392,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
         if (!isi) {
           return { gagal: ['Maaf, balasanku barusan kosong. Bisa coba kirim lagi?'] };
         }
-        const teguran = sudahTegurKlaim ? null : cekKlaimPalsu({ isi, tahap, toolSukses });
+        const teguran = sudahTegurKlaim ? null : cekKlaimPalsu({ isi, tahap, toolSukses, teksUser });
         if (teguran) {
           sudahTegurKlaim = true;
           messages.push({ role: 'user', content: teguran });
@@ -411,15 +416,23 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
    * Pengaman anti-klaim palsu: AI bilang "sudah dicatat/disimpan" padahal tool-nya belum berhasil dipanggil.
    * Mengembalikan pesan teguran (role user) atau null.
    */
-  function cekKlaimPalsu({ isi, tahap, toolSukses }) {
-    if (tahap === 'SUSUN_RENCANA' && !toolSukses.has('simpan_plan_user') && POLA_KLAIM_PLAN_TERSIMPAN.test(isi)) {
+  function cekKlaimPalsu({ isi, tahap, toolSukses, teksUser = '' }) {
+    const klaimRencana = POLA_KLAIM_PLAN_TERSIMPAN.test(isi) || POLA_JANJI_INGATKAN.test(isi);
+    if (tahap === 'SUSUN_RENCANA' && !toolSukses.has('simpan_plan_user') && klaimRencana) {
       return (
-        '[PESAN SISTEM] Kamu barusan menyatakan rencana/jadwal sudah disimpan atau aktif, padahal tool `simpan_plan_user` BELUM berhasil dipanggil di giliran ini. ' +
+        '[PESAN SISTEM] Kamu barusan menyatakan rencana/jadwal sudah disimpan atau menjanjikan akan mengingatkan, padahal tool `simpan_plan_user` BELUM berhasil dipanggil di giliran ini, jadi pengingatnya BELUM aktif. ' +
         'Jika user sudah setuju dengan rencana & jadwalnya, PANGGIL tool `simpan_plan_user` SEKARANG (sertakan `kondisi_fisik_dan_cedera`, `detail_program`, dan `daftar_jadwal`). ' +
-        'Jika user belum setuju atau screening fisik belum selesai, tulis ulang jawabanmu tanpa mengklaim rencana sudah disimpan. Jangan sebut pesan sistem ini.'
+        'Jika user belum setuju atau screening fisik belum selesai, tulis ulang jawabanmu tanpa mengklaim rencana tersimpan atau pengingat akan dikirim. Jangan sebut pesan sistem ini.'
       );
     }
     if (tahap !== 'HARIAN') return null;
+    const jadwalBerubah = [...toolSukses].some((n) => TOOL_JADWAL.has(n));
+    if (!jadwalBerubah && POLA_MINTA_INGATKAN.test(teksUser) && POLA_JANJI_INGATKAN.test(isi)) {
+      return (
+        '[PESAN SISTEM] User minta diingatkan dan kamu menjanjikan akan mengingatkan, padahal belum ada jadwal yang ditambahkan di giliran ini. ' +
+        'Jika ini jam/rutinitas baru, panggil `tambah_jadwal` SEKARANG. Jika jadwal itu SUDAH ADA di JADWAL PENGINGAT AKTIF, tidak perlu tool; tulis ulang dengan jelas bahwa pengingat itu memang sudah terpasang. Jangan sebut pesan sistem ini.'
+      );
+    }
     const adaPencatatSukses = [...toolSukses].some((n) => TOOL_PENCATAT.has(n));
     const adaBacaData = [...toolSukses].some((n) => TOOL_BACA_DATA.has(n));
     if (adaPencatatSukses || adaBacaData || !POLA_KLAIM_TERCATAT.test(isi)) return null;
@@ -561,7 +574,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
 
     const messages = [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: teks }];
     const konteks = { jid, sumber, pesanTambahan: [], pesanSebelum: [] };
-    const hasil = await jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks });
+    const hasil = await jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks, teksUser: teks });
     if (hasil.gagal) return hasil.gagal;
 
     if (isOnboarding) simpanPenandaTahap(jid, user, tahap);
