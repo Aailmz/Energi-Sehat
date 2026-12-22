@@ -812,6 +812,131 @@ test('wa: gagal baca VN membalas pesan ramah tanpa detail error teknis', async (
   }
 });
 
+test('profil: faktor_kesehatan dinamis menambah faktor baru tanpa menghapus faktor lama', async () => {
+  const store = buatDb(':memory:');
+  const { buatEksekutorTools, gabungFaktorKesehatan } = require('../src/tools');
+  const tools = buatEksekutorTools(store);
+  const jid = '628890@s.whatsapp.net';
+
+  await tools.perbarui_profil_user({ faktor_kesehatan: { stres: 'tinggi menjelang deadline', kopi: '3 gelas/hari' } }, { jid });
+  await tools.perbarui_profil_user({ faktor_kesehatan: { riwayat_keluarga: 'ayah hipertensi', hobi_masak: 'suka masak pedas' } }, { jid });
+  await tools.perbarui_profil_user({ faktor_kesehatan: { tingkat_stres: 'mulai berkurang setelah cuti' } }, { jid });
+
+  const faktor = store.getUser(jid).profil.faktor_kesehatan;
+  assert.equal(faktor.kafein, '3 gelas/hari'); // alias "kopi" -> kunci baku "kafein"
+  assert.equal(faktor.riwayat_penyakit_keluarga, 'ayah hipertensi');
+  assert.equal(faktor.stres, 'mulai berkurang setelah cuti'); // diperbarui, bukan diduplikasi
+  assert.deepEqual(faktor.lainnya, { hobi_masak: 'suka masak pedas' }); // kunci non-baku tidak mengotori kunci utama
+  assert.equal(Object.keys(faktor).filter((k) => k.includes('stres')).length, 1);
+
+  // Nilai kosong tidak menghapus faktor lama
+  assert.deepEqual(gabungFaktorKesehatan({ rokok: '5 batang/hari' }, { rokok: '' }), { rokok: '5 batang/hari' });
+  store.close();
+});
+
+test('profil: goals/sarana digabung dan catatan peristiwa jadi memori bertanggal', () => {
+  const store = buatDb(':memory:');
+  const { terapkanUpdateProfil } = require('../src/tools');
+  const { tanggalHariIniISO } = require('../src/waktu');
+  const jid = '628891@s.whatsapp.net';
+  terapkanUpdateProfil(store, jid, { goals: ['Turun BB'], sarana: ['matras'] });
+  terapkanUpdateProfil(store, jid, { goals: ['turun bb', 'Tidur cukup'], peristiwa: ['lutut kiri sakit habis futsal'] });
+  terapkanUpdateProfil(store, jid, { peristiwa: ['lutut kiri sakit habis futsal'] }); // duplikat diabaikan
+
+  const p = store.getUser(jid).profil;
+  assert.deepEqual(p.goals, ['Turun BB', 'Tidur cukup']);
+  assert.deepEqual(p.sarana, ['matras']);
+  assert.deepEqual(p.catatan_peristiwa, [`${tanggalHariIniISO()}: lutut kiri sakit habis futsal`]);
+  store.close();
+});
+
+test('ekstraktor: baca JSON (meski dibungkus ```), saring field, dan simpan ke profil', async () => {
+  const { buatEkstraktorProfil, parseJsonDariTeks } = require('../src/ekstraktor');
+  assert.deepEqual(parseJsonDariTeks('```json\n{"umur": 30}\n```'), { umur: 30 });
+  assert.equal(parseJsonDariTeks('maaf tidak ada'), null);
+
+  const store = buatDb(':memory:');
+  const jid = '628892@s.whatsapp.net';
+  store.updateUser(jid, { profil: { nama_wa: 'Mirza' } });
+  let promptEkstraksi = null;
+  const ekstraktor = buatEkstraktorProfil({
+    store,
+    llm: {
+      async panggilChat({ tier, messages }) {
+        assert.equal(tier, 'cheap');
+        promptEkstraksi = messages[1].content;
+        return {
+          choices: [{
+            message: {
+              content: '```json\n{"nama":"Mirza","panggilan":"Mas Mirza","umur":"31","status":"AKTIF","faktor_kesehatan":{"kopi":"2 gelas"},"peristiwa":"baru pindah kerja"}\n```',
+            },
+          }],
+        };
+      },
+    },
+  });
+
+  const data = await ekstraktor.jalankan({ jid, teksUser: 'Mas aja, umurku 31. Kopi 2 gelas sehari', balasan: 'Siap Mas Mirza!', pesanSebelumnya: 'Aku panggil siapa nih?' });
+  assert.equal(data.status, undefined); // field tak dikenal dibuang
+  assert.match(promptEkstraksi, /PESAN SEBELUMNYA DARI PENDAMPING/);
+  const u = store.getUser(jid);
+  assert.equal(u.nama, 'Mirza');
+  assert.equal(u.profil.panggilan, 'Mas Mirza');
+  assert.equal(u.profil.jenis_kelamin, 'L');
+  assert.equal(u.profil.umur, 31);
+  assert.equal(u.profil.faktor_kesehatan.kafein, '2 gelas');
+  assert.equal(u.profil.catatan_peristiwa.length, 1);
+  store.close();
+});
+
+test('agent: dengan ekstraktor, AI percakapan tidak ditawari tool profil dan giliran berikutnya memakai profil terbaru', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628893@s.whatsapp.net';
+  store.updateUser(jid, { profil: { nama_wa: 'Rina' } });
+  store.tambahHistory(jid, 'user', 'p');
+  store.tambahHistory(jid, 'assistant', 'Aku panggil siapa nih?');
+
+  const toolsDitawarkan = [];
+  const promptSistem = [];
+  const llm = {
+    async panggilChat({ tools, messages }) {
+      toolsDitawarkan.push((tools || []).map((t) => t.function.name));
+      promptSistem.push(messages[0].content);
+      return { choices: [{ message: { role: 'assistant', content: 'Siap, Bu Rina! Lagi pengen benahi apa nih?' } }] };
+    },
+  };
+  let ekstraksiSelesai = false;
+  const ekstraktor = {
+    async jalankan({ jid: j }) {
+      await new Promise((r) => setTimeout(r, 30));
+      store.updateUser(j, { nama: 'Rina', profil: { panggilan: 'Bu Rina', jenis_kelamin: 'P' } });
+      ekstraksiSelesai = true;
+    },
+  };
+  const agent = buatAgent({ store, llm, ekstraktor });
+
+  await agent.prosesPesan({ jid, teks: 'Bu Rina aja' });
+  assert.equal(ekstraksiSelesai, false); // berjalan di belakang layar, balasan tidak menunggu
+  assert.ok(!toolsDitawarkan[0].includes('simpan_profil_sementara'));
+
+  await agent.prosesPesan({ jid, teks: 'mau benahi tidur' });
+  assert.equal(ekstraksiSelesai, true);
+  assert.match(promptSistem[1], /PANGGILAN: Bu Rina/);
+  store.close();
+});
+
+test('prompt harian: gali faktor kesehatan hanya di giliran yang diizinkan', () => {
+  const { buatPromptHarian } = require('../src/prompts');
+  const user = { jid: 'x', nama: 'Rina', status: 'AKTIF', gaya_bahasa: 'santai', profil: { faktor_kesehatan: { stres: 'sedang' } }, plan: {} };
+  const boleh = buatPromptHarian(user, [], [], [], { catatOtomatis: true, bolehGaliFaktor: true });
+  const tidak = buatPromptHarian(user, [], [], [], { catatOtomatis: true, bolehGaliFaktor: false });
+  assert.match(boleh, /BOLEH menyelipkan 1 pertanyaan santai/);
+  assert.match(boleh, /pola lembur/);
+  assert.doesNotMatch(boleh, /tingkat stres kerja/); // sudah diketahui, tidak digali lagi
+  assert.match(tidak, /jangan menggali faktor baru/);
+  assert.match(boleh, /tercatat otomatis/);
+});
+
 test('team hore: aktivasi kode, notif member, tolak diri sendiri, dan berhenti', async () => {
   const store = buatDb(':memory:');
   const memberJid = '628333@s.whatsapp.net';
