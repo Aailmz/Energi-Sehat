@@ -27,7 +27,8 @@ function ringkasStateGrillMe(user) {
   }
 
   const belum = [];
-  if (!p.umur || !p.jenis_kelamin) belum.push('umur & jenis kelamin (tanyakan santai bila belum tahu, kalau jenis kelamin sudah jelas dari panggilan Pak/Bu/Mas/Mbak langsung simpan saja)');
+  if (!p.jenis_kelamin) belum.push('jenis kelamin WAJIB (kalau belum jelas dari panggilan Pak/Bu/Mas/Mbak, tanyakan santai misal "enaknya aku panggil Mas atau Mbak nih?" lalu simpan "L"/"P")');
+  if (!p.umur) belum.push('umur (tanyakan santai untuk takaran aman)');
   if (!p.kesibukan) belum.push('kesibukan & aktivitas harian (kerja duduk/gerak)');
   if (!p.pola_makan_minum_tidur) belum.push('pola tidur, makan, minum air/manis/kopi, atau rokok');
   if (!p.kondisi_fisik_dan_cedera) belum.push('kondisi fisik/cedera/keluhan kesehatan (tanyakan belakangan secara halus)');
@@ -102,9 +103,11 @@ function buatPromptGrillMe(user, isPesanPertama) {
     '',
     profilKosong
       ? 'LANGKAH SEKARANG: User baru sebut nama atau baru bilang belum ada keluhan khusus. Kalau belum tahu keluhannya, tanya santai soal apa yang lagi dirasain di badan atau kesibukan sehari-harinya dulu. JANGAN langsung tanya riwayat medis/cedera dulu!'
-      : p.kesibukan && p.pola_makan_minum_tidur && !p.kondisi_fisik_dan_cedera
-        ? 'LANGKAH SEKARANG: Tanggapi singkat cerita terakhir user, lalu tanyakan secara halus dan santai apakah ada keluhan nyeri/cedera (lutut, kaki, pinggang, bahu) atau riwayat kondisi tertentu (tensi, gula, asma). Simpan jawabannya nanti ke `kondisi_fisik_dan_cedera`.'
-        : 'LANGKAH SEKARANG: Tanggapi cerita terakhir user, selipkan 1 insight kecil yang relate, lalu gali 1 hal dari daftar YANG MASIH PERLU DIGALI PELAN-PELAN secara natural.',
+      : p.kesibukan && !p.jenis_kelamin
+        ? 'LANGKAH SEKARANG: Tanggapi singkat cerita terakhir user, lalu pastikan jenis kelaminnya secara sangat santai (misal "Biar enak manggilnya, aku panggil Mas atau Mbak nih?" — jangan tanya kaku "apa jenis kelamin kamu?") dan simpan ke `jenis_kelamin` ("L"/"P").'
+        : p.kesibukan && p.pola_makan_minum_tidur && !p.kondisi_fisik_dan_cedera
+          ? 'LANGKAH SEKARANG: Tanggapi singkat cerita terakhir user, lalu tanyakan secara halus dan santai apakah ada keluhan nyeri/cedera (lutut, kaki, pinggang, bahu) atau riwayat kondisi tertentu (tensi, gula, asma). Simpan jawabannya nanti ke `kondisi_fisik_dan_cedera`.'
+          : 'LANGKAH SEKARANG: Tanggapi cerita terakhir user, selipkan 1 insight kecil yang relate, lalu gali 1 hal dari daftar YANG MASIH PERLU DIGALI PELAN-PELAN secara natural.',
     '',
     'CONTOH GAYA NGOBROL YANG BENAR (PISAH PARAGRAF DENGAN BARIS KOSONG BIAR JADI BUBBLE WA TERPISAH):',
     '- Setelah user sebut nama "Mirza": "Salam kenal, Mirza! Lagi ada yang kepikiran pengen dibenahi nggak soal badan atau kesehatan, kayak berat badan, tidur, rokok, atau ngerasa gampang capek?"',

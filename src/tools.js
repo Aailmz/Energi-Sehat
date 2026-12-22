@@ -254,8 +254,20 @@ function buatEksekutorTools(store) {
       const kondisiFisik = String(
         args.kondisi_fisik_dan_cedera || userLama.profil?.kondisi_fisik_dan_cedera || '',
       ).trim();
+      const jenisKelamin = String(
+        args.jenis_kelamin || userLama.profil?.jenis_kelamin || '',
+      ).trim().toUpperCase();
 
-      // Safety Gate: pastikan kondisi fisik / riwayat cedera / keluhan sudah digali sebelum menyepakati program olahraga
+      // Safety Gate 1: jenis kelamin wajib diketahui (L/P)
+      if (jenisKelamin !== 'L' && jenisKelamin !== 'P') {
+        return {
+          ok: false,
+          error:
+            'BELUM_JENIS_KELAMIN: Jenis kelamin user ("L" atau "P") wajib diketahui sebelum menyimpan rencana. Jika sudah jelas dari obrolan/panggilan (Pak/Bu/Mas/Mbak), isi argumen jenis_kelamin sekarang; jika belum jelas, tanyakan santai dulu (misal enaknya dipanggil Mas atau Mbak).',
+        };
+      }
+
+      // Safety Gate 2: pastikan kondisi fisik / riwayat cedera / keluhan sudah digali sebelum menyepakati program olahraga
       if (!kondisiFisik) {
         return {
           ok: false,
@@ -274,9 +286,11 @@ function buatEksekutorTools(store) {
         disetujui_pada: tanggalHariIniISO(),
       };
 
-      const profilTambahan = { kondisi_fisik_dan_cedera: kondisiFisik };
+      const profilTambahan = {
+        kondisi_fisik_dan_cedera: kondisiFisik,
+        jenis_kelamin: jenisKelamin,
+      };
       if (args.umur) profilTambahan.umur = args.umur;
-      if (args.jenis_kelamin) profilTambahan.jenis_kelamin = args.jenis_kelamin;
 
       const fields = {
         status: 'AKTIF',
