@@ -602,6 +602,118 @@ test('team hore: supporter yang menyebut kata "mulai" di kalimat tidak ikut terd
   store.close();
 });
 
+test('wa: JID identitas memakai nomor asli saat pesan datang dari LID, abaikan grup & channel', () => {
+  const { tentukanJidIdentitas, jidDiizinkan } = require('../src/wa');
+  assert.equal(tentukanJidIdentitas({ remoteJid: '99887766@lid', remoteJidAlt: '6281234@s.whatsapp.net' }), '6281234@s.whatsapp.net');
+  assert.equal(tentukanJidIdentitas({ remoteJid: '6281234:12@s.whatsapp.net' }), '6281234@s.whatsapp.net');
+  assert.equal(tentukanJidIdentitas({ remoteJid: '99887766@lid' }), '99887766@lid');
+  assert.equal(tentukanJidIdentitas({ remoteJid: '1203@g.us' }), null);
+  assert.equal(tentukanJidIdentitas({ remoteJid: 'status@broadcast' }), null);
+  assert.equal(tentukanJidIdentitas({ remoteJid: '1203@newsletter' }), null);
+
+  assert.equal(jidDiizinkan('6281234@s.whatsapp.net', { remoteJid: '99887766@lid' }, ['6281234']), true);
+  assert.equal(jidDiizinkan('6289999@s.whatsapp.net', {}, ['6281234']), false);
+  assert.equal(jidDiizinkan('6289999@s.whatsapp.net', {}, []), true);
+});
+
+test('media: deteksi stiker, dokumen, gambar-sebagai-dokumen, dan teks kutipan', () => {
+  const { deteksiMedia, ekstrakKutipan } = require('../src/media');
+  assert.equal(deteksiMedia({ stickerMessage: { mimetype: 'image/webp' } }).tipe, 'stiker');
+  assert.equal(deteksiMedia({ documentMessage: { mimetype: 'application/pdf' } }).tipe, 'dokumen');
+  assert.equal(deteksiMedia({ documentMessage: { mimetype: 'image/jpeg' } }).tipe, 'foto');
+  assert.equal(
+    ekstrakKutipan({ extendedTextMessage: { text: 'udah', contextInfo: { quotedMessage: { conversation: 'Waktunya jalan pagi 20 menit ya!' } } } }),
+    'Waktunya jalan pagi 20 menit ya!',
+  );
+  assert.equal(ekstrakKutipan({ conversation: 'halo' }), '');
+});
+
+function buatSocketPalsu() {
+  const terkirim = [];
+  return {
+    terkirim,
+    sock: {
+      async sendMessage(jid, isi) { terkirim.push({ jid, teks: isi.text }); },
+      async sendPresenceUpdate() {},
+      async readMessages() {},
+    },
+  };
+}
+
+const tunggu = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('wa: pesan yang masuk saat AI masih memproses tidak diproses paralel, dan urutan VN + teks terjaga', async () => {
+  const config = require('../src/config');
+  const jedaAsli = config.chat.jedaBalasMs;
+  config.chat.jedaBalasMs = 20;
+  try {
+    const { buatKoneksiWa } = require('../src/wa');
+    const { sock, terkirim } = buatSocketPalsu();
+    let aktif = 0;
+    let palingBanyakBersamaan = 0;
+    const diterima = [];
+    const wa = buatKoneksiWa({
+      mediaHandler: {
+        async unduhBuffer() { return Buffer.from('x'); },
+        async transkripVoiceNote() { await tunggu(60); return 'aku udah jalan pagi'; },
+        async bacaFotoKesehatan() { return 'foto'; },
+      },
+      onPesanSiap: async ({ teks }) => {
+        aktif++;
+        palingBanyakBersamaan = Math.max(palingBanyakBersamaan, aktif);
+        diterima.push(teks);
+        await tunggu(80);
+        aktif--;
+        return [`balasan untuk: ${teks}`];
+      },
+    });
+    wa._uji.pasangSocket(sock);
+    const jid = '6281111@s.whatsapp.net';
+    const pesan = (id, message) => ({ key: { remoteJid: jid, fromMe: false, id }, message, pushName: 'Budi' });
+
+    // VN lalu teks hampir bersamaan -> diproses jadi satu giliran dengan urutan VN dulu
+    await wa._uji.tanganiPesanMasuk(pesan('1', { audioMessage: { mimetype: 'audio/ogg', fileLength: 10 } }));
+    await wa._uji.tanganiPesanMasuk(pesan('2', { conversation: 'terus abis itu sarapan' }));
+    await tunggu(100); // giliran pertama sedang diproses AI
+    // Pesan baru saat AI masih memproses -> ditampung, bukan diproses paralel
+    await wa._uji.tanganiPesanMasuk(pesan('3', { conversation: 'eh satu lagi' }));
+    await tunggu(300);
+
+    assert.equal(palingBanyakBersamaan, 1);
+    assert.equal(diterima.length, 2);
+    assert.match(diterima[0], /^\[Voice Note ditranskrip\]: aku udah jalan pagi\n\nterus abis itu sarapan$/);
+    assert.equal(diterima[1], 'eh satu lagi');
+    assert.equal(terkirim.length, 2);
+  } finally {
+    config.chat.jedaBalasMs = jedaAsli;
+  }
+});
+
+test('wa: gagal baca VN membalas pesan ramah tanpa detail error teknis', async () => {
+  const config = require('../src/config');
+  const jedaAsli = config.chat.jedaBalasMs;
+  config.chat.jedaBalasMs = 10;
+  try {
+    const { buatKoneksiWa } = require('../src/wa');
+    const { sock, terkirim } = buatSocketPalsu();
+    const wa = buatKoneksiWa({
+      mediaHandler: {
+        async unduhBuffer() { return Buffer.from('x'); },
+        async transkripVoiceNote() { throw new Error('400 Bad Request: input_audio unsupported'); },
+      },
+      onPesanSiap: async () => ['tidak boleh terpanggil'],
+    });
+    wa._uji.pasangSocket(sock);
+    await wa._uji.tanganiPesanMasuk({ key: { remoteJid: '6282222@s.whatsapp.net', id: 'x' }, message: { audioMessage: { mimetype: 'audio/ogg' } } });
+    await tunggu(60);
+    assert.equal(terkirim.length, 1);
+    assert.match(terkirim[0].teks, /voice note/i);
+    assert.doesNotMatch(terkirim[0].teks, /400|Bad Request|input_audio/);
+  } finally {
+    config.chat.jedaBalasMs = jedaAsli;
+  }
+});
+
 test('team hore: aktivasi kode, notif member, tolak diri sendiri, dan berhenti', async () => {
   const store = buatDb(':memory:');
   const memberJid = '628333@s.whatsapp.net';
