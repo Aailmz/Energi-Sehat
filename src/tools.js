@@ -12,6 +12,20 @@ const {
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { buatKartuRencana } = require('./kartu');
 
+/**
+ * Catatan untuk AI kalau ada jadwal yang jamnya hari ini sudah lewat saat dibuat (baru mulai di hari terjadwal berikutnya),
+ * supaya AI tidak bilang "nanti siang aku ingetin" padahal pengingatnya tidak akan datang hari ini.
+ */
+function catatanJadwalLewat(jadwals, zona) {
+  const hariIni = tanggalHariIniISO(zona);
+  const lewat = (jadwals || []).filter((j) => j.terakhir_terkirim === hariIni);
+  if (lewat.length === 0) return '';
+  return (
+    `Jam ${lewat.map((j) => j.jam_wib).join(', ')} hari ini sudah lewat, jadi pengingat itu baru datang di hari terjadwal berikutnya, bukan hari ini. ` +
+    'Jangan bilang "nanti siang/sore aku ingetin" untuk jam itu; sebut saja mulai kapan pengingat pertamanya datang. '
+  );
+}
+
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
   function: {
@@ -656,6 +670,7 @@ function buatEksekutorTools(store) {
         jumlah_jadwal: jadwals.length,
         jadwal: jadwals.map((j) => ({ id: j.id, jam_wib: j.jam_wib, hari_pola: j.hari_pola, nama_rutinitas: j.nama_rutinitas })),
         catatan:
+          catatanJadwalLewat(jadwals, zonaUser(userBaru)) +
           'Kartu ringkasan rencana (fokus, langkah, Plan B, jadwal pengingat) otomatis terkirim tepat SEBELUM balasanmu. ' +
           'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"), lalu tawarkan Team Hore.',
       };
@@ -697,7 +712,8 @@ function buatEksekutorTools(store) {
     async tambah_jadwal(args, ctx) {
       try {
         const j = store.tambahJadwalUser(ctx.jid, args);
-        return { ok: true, jadwal: j };
+        const catatan = catatanJadwalLewat([j], zonaUser(store.getUser(ctx.jid)));
+        return catatan ? { ok: true, jadwal: j, catatan } : { ok: true, jadwal: j };
       } catch (err) {
         return { ok: false, error: err.message };
       }

@@ -133,8 +133,13 @@ function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
   }
 
   if (jadwals && jadwals.length > 0) {
+    const hariIni = tanggalHariIniISO(zona);
     const teksJadwal = jadwals
-      .map((j) => `- [ID ${j.id}] ${j.jam_wib} ${zona} (${j.hari_pola}) | ${j.tipe} | ${j.nama_rutinitas}${j.konteks ? `: ${j.konteks}` : ''}`)
+      .map(
+        (j) =>
+          `- [ID ${j.id}] ${j.jam_wib} ${zona} (${j.hari_pola}) | ${j.tipe} | ${j.nama_rutinitas}${j.konteks ? `: ${j.konteks}` : ''}` +
+          (j.terakhir_terkirim === hariIni ? ' | HARI INI SUDAH LEWAT: pengingat berikutnya baru di hari terjadwal berikutnya, jangan bilang akan diingatkan lagi hari ini' : ''),
+      )
       .join('\n');
     bagian.push(`JADWAL PENGINGAT AKTIF:\n${teksJadwal}`);
   } else {
