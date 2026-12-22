@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const { normalisasiJam, cocokHari, selisihHariISO } = require('../src/waktu');
 const { buatDb, GAYA_BAHASA_DEFAULT } = require('../src/db');
-const { buatAgent, pecahBubble, tentukanTahapOnboarding } = require('../src/agent');
+const { buatAgent, pecahBubble, rapikanJawaban, tentukanTahapOnboarding } = require('../src/agent');
 const { buatScheduler } = require('../src/scheduler');
 
 test('waktu: normalisasiJam, cocokHari, dan selisihHariISO', () => {
@@ -43,6 +43,31 @@ test('agent: pecahBubble pisah paragraf jadi bubble WA dan gabung judul daftar',
   assert.equal(bubbles[0], 'Paragraf satu.');
   assert.equal(bubbles[1], 'Paragraf dua.');
   assert.match(bubbles[2], /Jadwal:\n1\. Pagi/);
+});
+
+test('format: rentang angka tidak berubah jadi koma, judul markdown dibuang', () => {
+  assert.equal(rapikanJawaban('Tensi normal itu 90–120 mmHg.'), 'Tensi normal itu 90-120 mmHg.');
+  assert.equal(rapikanJawaban('Olahraga 3 – 4 kali seminggu'), 'Olahraga 3-4 kali seminggu');
+  assert.equal(rapikanJawaban('Jadwalnya Senin–Jumat ya'), 'Jadwalnya Senin-Jumat ya');
+  assert.equal(rapikanJawaban('Oke — kita mulai pelan'), 'Oke, kita mulai pelan');
+  assert.equal(rapikanJawaban('Gula 70--140'), 'Gula 70-140');
+  assert.equal(rapikanJawaban('### Tips\n**Minum** air'), 'Tips\n*Minum* air');
+});
+
+test('format: daftar poin berjarak baris kosong tetap 1 bubble dan jumlah bubble dibatasi', () => {
+  const daftar = pecahBubble('Ini tipsnya:\n\n- Minum air\n\n- Jalan 10 menit\n\n- Tidur sebelum jam 23');
+  assert.deepEqual(daftar, ['Ini tipsnya:\n- Minum air\n- Jalan 10 menit\n- Tidur sebelum jam 23']);
+
+  const banyak = pecahBubble('Satu.\n\nDua.\n\nTiga.\n\nEmpat.\n\nLima.\n\nEnam.');
+  assert.equal(banyak.length, 4);
+  assert.equal(banyak[3], 'Empat.\n\nLima.\n\nEnam.');
+});
+
+test('prompt: flag internal berawalan _ tidak bocor ke prompt', () => {
+  const { buatPromptHarian, buatPromptGrillMe } = require('../src/prompts');
+  const user = { nama: 'Rina', status: 'AKTIF', gaya_bahasa: 'santai', profil: { _sudah_refleksi: true, umur: 30 }, plan: {} };
+  assert.doesNotMatch(buatPromptHarian(user, [], [], []), /_sudah_refleksi/);
+  assert.doesNotMatch(buatPromptGrillMe({ ...user, status: 'ONBOARDING' }, false), /_sudah_refleksi/);
 });
 
 test('agent: 3 tahap onboarding (GRILL_ME -> REFLEKSI -> SUSUN_RENCANA)', () => {
