@@ -21,6 +21,97 @@ test('waktu: normalisasiJam, cocokHari, dan selisihHariISO', () => {
   assert.equal(selisihHariISO('2026-12-10', '2026-12-13'), 3);
 });
 
+test('waktu: normalisasiJam menerima format jam alami dari obrolan', () => {
+  assert.equal(normalisasiJam('07:00 WIB'), '07:00');
+  assert.equal(normalisasiJam('19:30:00'), '19:30');
+  assert.equal(normalisasiJam('7 pagi'), '07:00');
+  assert.equal(normalisasiJam('jam 10 malam'), '22:00');
+  assert.equal(normalisasiJam('7.30 pagi'), '07:30');
+  assert.equal(normalisasiJam('3 sore'), '15:00');
+  assert.equal(normalisasiJam('1 siang'), '13:00');
+  assert.equal(normalisasiJam('11 siang'), '11:00');
+  assert.equal(normalisasiJam('12 malam'), '00:00');
+  assert.equal(normalisasiJam('pukul 05.15'), '05:15');
+  assert.equal(normalisasiJam('7'), null); // ambigu pagi/malam
+  assert.equal(normalisasiJam('besok pagi'), null);
+});
+
+test('waktu: normalisasiHariPola dan cocokHari mengerti variasi penulisan hari', () => {
+  const { normalisasiHariPola } = require('../src/waktu');
+  assert.equal(normalisasiHariPola("senin,jum'at"), 'senin,jumat');
+  assert.equal(normalisasiHariPola('Senin & Rabu'), 'senin,rabu');
+  assert.equal(normalisasiHariPola('senin-jumat'), 'hari_kerja');
+  assert.equal(normalisasiHariPola('Senin s/d Rabu'), 'senin,selasa,rabu');
+  assert.equal(normalisasiHariPola('jumat sampai senin'), 'senin,jumat,sabtu,minggu');
+  assert.equal(normalisasiHariPola('tiap hari'), 'setiap_hari');
+  assert.equal(normalisasiHariPola('setiap_hari'), 'setiap_hari');
+  assert.equal(normalisasiHariPola('weekend'), 'akhir_pekan');
+  assert.equal(normalisasiHariPola('sabtu dan minggu'), 'akhir_pekan');
+  assert.equal(normalisasiHariPola('ahad'), 'minggu');
+  assert.equal(normalisasiHariPola('kalau sempat'), null);
+
+  assert.equal(cocokHari("senin,jum'at", 'jumat'), true);
+  assert.equal(cocokHari('senin-jumat', 'rabu'), true);
+  assert.equal(cocokHari('tiap hari', 'rabu'), true);
+  assert.equal(cocokHari('ahad', 'minggu'), true);
+  assert.equal(cocokHari('kalau sempat', 'minggu'), false);
+});
+
+test('tools: simpan_plan_user menolak jadwal tak valid tanpa menyimpan sebagian', async () => {
+  const store = buatDb(':memory:');
+  const { buatEksekutorTools } = require('../src/tools');
+  const tools = buatEksekutorTools(store);
+  const jid = '628778@s.whatsapp.net';
+  store.updateUser(jid, { profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'aman' } });
+
+  const ditolak = await tools.simpan_plan_user(
+    {
+      ringkasan_plan: 'Jalan pagi & minum air',
+      daftar_jadwal: [
+        { nama_rutinitas: 'Jalan pagi', hari_pola: 'setiap_hari', jam_wib: '06:00' },
+        { nama_rutinitas: 'Minum air', hari_pola: 'kalau sempat', jam_wib: '10:00' },
+      ],
+    },
+    { jid },
+  );
+  assert.equal(ditolak.ok, false);
+  assert.match(ditolak.error, /JADWAL_TIDAK_VALID/);
+  assert.equal(store.getUser(jid).status, 'ONBOARDING');
+  assert.equal(store.getJadwalUser(jid).length, 0);
+
+  const diterima = await tools.simpan_plan_user(
+    {
+      ringkasan_plan: 'Jalan pagi & minum air',
+      daftar_jadwal: [
+        { nama_rutinitas: 'Jalan pagi', hari_pola: 'Senin-Jumat', jam_wib: '06:00 WIB' },
+        { nama_rutinitas: 'Minum air', hari_pola: 'tiap hari', jam_wib: '10.00' },
+        { nama_rutinitas: 'Tidur', hari_pola: 'setiap_hari', jam_wib: 'jam 10 malam' },
+      ],
+    },
+    { jid },
+  );
+  assert.equal(diterima.ok, true);
+  assert.equal(diterima.jumlah_jadwal, 3);
+  const jadwal = store.getJadwalUser(jid);
+  assert.deepEqual(jadwal.map((j) => [j.jam_wib, j.hari_pola]), [['06:00', 'hari_kerja'], ['10:00', 'setiap_hari'], ['22:00', 'setiap_hari']]);
+  store.close();
+});
+
+test('tools: tambah_jadwal memberi pesan error yang bisa diperbaiki AI', async () => {
+  const store = buatDb(':memory:');
+  const { buatEksekutorTools } = require('../src/tools');
+  const tools = buatEksekutorTools(store);
+  const jid = '628779@s.whatsapp.net';
+  store.pastikanUser(jid, 'Rina');
+  const gagal = await tools.tambah_jadwal({ nama_rutinitas: 'Yoga', hari_pola: 'setiap_hari', jam_wib: 'pagi-pagi' }, { jid });
+  assert.equal(gagal.ok, false);
+  assert.match(gagal.error, /HH:MM/);
+  const ok = await tools.tambah_jadwal({ nama_rutinitas: 'Yoga', hari_pola: 'sabtu, minggu', jam_wib: '7 pagi' }, { jid });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.jadwal.hari_pola, 'akhir_pekan');
+  store.close();
+});
+
 test('agent: sapaan pertama singkat langsung kirim sambutan lengkap Energi Sehat + 10-15 menit + VN', async () => {
   const store = buatDb(':memory:');
   const agent = buatAgent({
