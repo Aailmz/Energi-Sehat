@@ -154,8 +154,14 @@ function rapikanJawaban(teks) {
     .replace(/\s*--\s*/g, ', ');
 }
 
-function buatAgent({ store, llm, kirimNotifKeJid = null }) {
+// Saat ekstraktor profil aktif, tool profil tidak ditawarkan ke AI percakapan (profil diisi di belakang layar)
+const TOOL_PROFIL = new Set(['simpan_profil_sementara', 'perbarui_profil_user']);
+
+function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null }) {
   const eksekutorTools = buatEksekutorTools(store);
+  const ekstraksiBerjalan = new Map();
+  const catatOtomatis = Boolean(ekstraktor);
+  const saringTools = (daftar) => (catatOtomatis ? daftar.filter((t) => !TOOL_PROFIL.has(t.function.name)) : daftar);
 
   /**
    * Tangani pesan khusus aktivasi atau berhenti Team Hore sebelum masuk ke LLM.
@@ -231,16 +237,172 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
     return namaWa ? store.updateUser(jid, { profil: { nama_wa: namaWa } }) : store.getUser(jid);
   }
 
-  function pilihPromptDanTools(user, tahap, isPesanPertama) {
+  function pilihPromptDanTools(user, tahap, isPesanPertama, history = []) {
+    const opsi = { catatOtomatis };
     if (tahap === 'HARIAN') {
+      // Gali faktor kesehatan hanya sesekali (kira-kira 1 dari 3 giliran) supaya tidak terasa diwawancarai
+      const giliranUser = history.filter((h) => h.role === 'user').length;
       return {
-        tools: TOOLS_HARIAN,
-        systemPrompt: buatPromptHarian(user, store.getJadwalUser(user.jid), store.getLogRentang(user.jid, 7), store.getTeamHoreMember(user.jid)),
+        tools: saringTools(TOOLS_HARIAN),
+        systemPrompt: buatPromptHarian(user, store.getJadwalUser(user.jid), store.getLogRentang(user.jid, 7), store.getTeamHoreMember(user.jid), {
+          ...opsi,
+          bolehGaliFaktor: giliranUser % 3 === 2,
+        }),
       };
     }
-    if (tahap === 'SUSUN_RENCANA') return { tools: TOOLS_ONBOARDING, systemPrompt: buatPromptOnboarding(user) };
-    if (tahap === 'REFLEKSI') return { tools: TOOLS_GRILL_ME, systemPrompt: buatPromptRefleksi(user) };
-    return { tools: TOOLS_GRILL_ME, systemPrompt: buatPromptGrillMe(user, isPesanPertama) };
+    if (tahap === 'SUSUN_RENCANA') return { tools: saringTools(TOOLS_ONBOARDING), systemPrompt: buatPromptOnboarding(user) };
+    if (tahap === 'REFLEKSI') return { tools: saringTools(TOOLS_GRILL_ME), systemPrompt: buatPromptRefleksi(user) };
+    return { tools: saringTools(TOOLS_GRILL_ME), systemPrompt: buatPromptGrillMe(user, isPesanPertama, opsi) };
+  }
+
+  /**
+   * Tunggu ekstraksi profil giliran sebelumnya selesai, supaya tahap & state memakai profil terbaru.
+   */
+  async function tungguEkstraksi(jid) {
+    const berjalan = ekstraksiBerjalan.get(jid);
+    if (berjalan) await berjalan;
+  }
+
+  async function tungguSemuaEkstraksi() {
+    await Promise.all([...ekstraksiBerjalan.values()]);
+  }
+
+  function jadwalkanEkstraksi(jid, teksUser, balasan, pesanSebelumnya) {
+    if (!ekstraktor) return;
+    const sebelumnya = ekstraksiBerjalan.get(jid) || Promise.resolve();
+    const tugas = sebelumnya
+      .then(() => ekstraktor.jalankan({ jid, teksUser, balasan, pesanSebelumnya }))
+      .catch((err) => console.error(`⚠️ Ekstraksi profil gagal untuk ${jid}:`, err.message))
+      .finally(() => {
+        if (ekstraksiBerjalan.get(jid) === tugas) ekstraksiBerjalan.delete(jid);
+      });
+    ekstraksiBerjalan.set(jid, tugas);
+  }
+
+  /**
+   * Jalankan percakapan dengan AI (termasuk eksekusi tool & pengaman anti-klaim palsu).
+   * Mengembalikan { isi } jika ada balasan final, atau { gagal: string[] } berisi pesan maaf.
+   */
+  async function jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks }) {
+    const isOnboarding = tahap !== 'HARIAN';
+    const toolSukses = new Set();
+    let sudahTegurKlaim = false;
+
+    for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+      let completion;
+      try {
+        completion = await llm.panggilChat({
+          tier,
+          messages,
+          tools,
+          temperature: isOnboarding ? 0.6 : 0.5,
+          maxTokens: isOnboarding ? 2000 : 1200,
+        });
+      } catch (err) {
+        console.error(`❌ Error LLM (${tier}):`, err.message);
+        return { gagal: ['Maaf nih, koneksiku lagi agak bermasalah sebentar. Coba kirim ulang ya.'] };
+      }
+
+      const pesanAi = completion.choices?.[0]?.message;
+      if (!pesanAi) {
+        return { gagal: ['Maaf, pesan barusan agak kepotong di aku. Bisa diulangi sebentar?'] };
+      }
+      messages.push(pesanAi);
+
+      if (!pesanAi.tool_calls || pesanAi.tool_calls.length === 0) {
+        const isi = rapikanJawaban(pesanAi.content);
+        if (!isi) {
+          return { gagal: ['Maaf, balasanku barusan kosong. Bisa coba kirim lagi?'] };
+        }
+        const teguran = sudahTegurKlaim ? null : cekKlaimPalsu({ isi, tahap, toolSukses });
+        if (teguran) {
+          sudahTegurKlaim = true;
+          messages.push({ role: 'user', content: teguran });
+          continue;
+        }
+        return { isi };
+      }
+
+      for (const tc of pesanAi.tool_calls) {
+        const hasil = await eksekusiToolCall(tc, konteks);
+        if (hasil?.ok) toolSukses.add(tc.function?.name);
+        messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(hasil) });
+      }
+    }
+
+    console.error(`⚠️ Batas iterasi tool tercapai untuk ${jid} (${user.status})`);
+    return { gagal: ['Maaf, prosesnya kepanjangan di aku. Coba ulangi pesanmu dengan lebih singkat ya.'] };
+  }
+
+  /**
+   * Pengaman anti-klaim palsu: AI bilang "sudah dicatat/disimpan" padahal tool-nya belum berhasil dipanggil.
+   * Mengembalikan pesan teguran (role user) atau null.
+   */
+  function cekKlaimPalsu({ isi, tahap, toolSukses }) {
+    if (tahap === 'SUSUN_RENCANA' && !toolSukses.has('simpan_plan_user') && POLA_KLAIM_PLAN_TERSIMPAN.test(isi)) {
+      return (
+        '[PESAN SISTEM] Kamu barusan menyatakan rencana/jadwal sudah disimpan atau aktif, padahal tool `simpan_plan_user` BELUM berhasil dipanggil di giliran ini. ' +
+        'Jika user sudah setuju dengan rencana & jadwalnya, PANGGIL tool `simpan_plan_user` SEKARANG (sertakan `kondisi_fisik_dan_cedera`, `detail_program`, dan `daftar_jadwal`). ' +
+        'Jika user belum setuju atau screening fisik belum selesai, tulis ulang jawabanmu tanpa mengklaim rencana sudah disimpan. Jangan sebut pesan sistem ini.'
+      );
+    }
+    if (tahap !== 'HARIAN') return null;
+    const adaPencatatSukses = [...toolSukses].some((n) => TOOL_PENCATAT.has(n));
+    const adaBacaData = [...toolSukses].some((n) => TOOL_BACA_DATA.has(n));
+    if (adaPencatatSukses || adaBacaData || !POLA_KLAIM_TERCATAT.test(isi)) return null;
+    return (
+      '[PESAN SISTEM] Kamu barusan menyatakan data sudah dicatat/disimpan, padahal belum ada tool pencatat yang dipanggil di giliran ini. ' +
+      'Jika user memang baru memberikan data baru yang jelas, panggil tool yang sesuai SEKARANG. ' +
+      'Jika yang kamu maksud adalah data LAMA yang sudah ada di LOG/STATE, JANGAN panggil tool pencatat; tulis ulang jawabanmu dengan jelas bahwa itu catatan sebelumnya. ' +
+      'Jika datanya belum jelas, tanyakan detailnya tanpa mengklaim sudah dicatat. Jangan sebut pesan sistem ini.'
+    );
+  }
+
+  async function eksekusiToolCall(tc, konteks) {
+    const namaTool = tc.function?.name;
+    let args;
+    try {
+      const parsed = JSON.parse(tc.function?.arguments || '{}');
+      args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      // Jangan jalankan tool dengan argumen kosong (bisa menyimpan data sampah); minta AI mengulang
+      return {
+        ok: false,
+        error: `ARGUMEN_TIDAK_VALID: argumen untuk ${namaTool} bukan JSON yang valid (mungkin terpotong). Panggil ulang tool ini dengan argumen JSON lengkap.`,
+      };
+    }
+    const handler = eksekutorTools[namaTool];
+    if (!handler) return { ok: false, error: `Tool ${namaTool} tidak tersedia di mode ini.` };
+    try {
+      return await handler(args, konteks);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  /**
+   * Simpan penanda tahap onboarding setelah balasan berhasil, agar giliran berikutnya tidak mundur.
+   */
+  function simpanPenandaTahap(jid, user, tahap) {
+    if (tahap === 'REFLEKSI') {
+      store.updateUser(jid, { profil: { _sudah_refleksi: true } });
+      return;
+    }
+    if (tahap === 'SUSUN_RENCANA' && user.profil?._tahap !== 'SUSUN_RENCANA') {
+      const terkini = store.getUser(jid);
+      if (terkini?.status === 'ONBOARDING') store.updateUser(jid, { profil: { _tahap: 'SUSUN_RENCANA' } });
+    }
+  }
+
+  function balasanSupporterSaja(jid, teks) {
+    if (store.getUser(jid)) return null;
+    const didukung = store.getMemberYangDidukung(jid);
+    if (didukung.length === 0 || POLA_PERINTAH_MULAI.test(normalisasiPerintah(teks))) return null;
+    const namaMember = didukung.map((d) => `*${d.member_nama || 'temanmu'}*`).join(', ');
+    return [
+      `Siap, makasih ya udah jadi *Team Hore* yang nemenin ${namaMember} jaga pola hidup sehatnya!`,
+      `Kalau kamu juga mau ikut didampingi buat dirimu sendiri, balas *mulai* aja ya.`,
+    ];
   }
 
   /**
@@ -250,24 +412,13 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
   async function prosesPesan({ jid, teks, namaPengirim = null, sumber = 'teks' }) {
     // 1. Cek kode aktivasi / berhenti Team Hore terlebih dahulu
     const cekHore = await cekPerintahTeamHore(jid, teks, namaPengirim);
-    if (cekHore.ditangani) {
-      return cekHore.balasan;
-    }
+    if (cekHore.ditangani) return cekHore.balasan;
 
-    // 2. Jika pengirim hanya supporter (belum pernah daftar member) dan tidak mengetik "mulai",
-    //    jangan langsung paksa masuk sesi Grill Me 15 menit kecuali mereka memang mau.
-    const existingUser = store.getUser(jid);
-    if (!existingUser) {
-      const didukung = store.getMemberYangDidukung(jid);
-      if (didukung.length > 0 && !POLA_PERINTAH_MULAI.test(normalisasiPerintah(teks))) {
-        const namaMember = didukung.map((d) => `*${d.member_nama || 'temanmu'}*`).join(', ');
-        return [
-          `Siap, makasih ya udah jadi *Team Hore* yang nemenin ${namaMember} jaga pola hidup sehatnya!`,
-          `Kalau kamu juga mau ikut didampingi buat dirimu sendiri, balas *mulai* aja ya.`,
-        ];
-      }
-    }
+    // 2. Pengirim yang hanya supporter tidak dipaksa masuk onboarding kecuali mengetik "mulai"
+    const balasanSupporter = balasanSupporterSaja(jid, teks);
+    if (balasanSupporter) return balasanSupporter;
 
+    await tungguEkstraksi(jid);
     const user = pastikanUserBaru(jid, namaPengirim);
     const history = store.getHistory(jid, config.chat.maxHistory);
     const isPesanPertama = history.length === 0;
@@ -284,140 +435,31 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
 
     const tier = isOnboarding ? 'smart' : 'cheap';
     const tahap = isOnboarding ? tentukanTahapOnboarding(user, history, teks) : 'HARIAN';
-    const { tools, systemPrompt: promptDasar } = pilihPromptDanTools(user, tahap, isPesanPertama);
+    const { tools, systemPrompt: promptDasar } = pilihPromptDanTools(user, tahap, isPesanPertama, history);
     // Tanda bahaya terdeteksi -> instruksi keselamatan ditaruh paling akhir agar diprioritaskan
     const blokBahaya = blokTandaBahaya(deteksiTandaBahaya(teks));
     const systemPrompt = blokBahaya ? `${promptDasar}\n\n${blokBahaya}` : promptDasar;
 
-    const messages = [
-      { role: 'system', content: systemPrompt },
-      ...history,
-      { role: 'user', content: teks },
-    ];
+    const messages = [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: teks }];
+    const konteks = { jid, sumber, pesanTambahan: [], pesanSebelum: [] };
+    const hasil = await jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks });
+    if (hasil.gagal) return hasil.gagal;
 
-    const konteks = { jid, sumber, pesanTambahan: [] };
-    const toolSukses = new Set();
-    let sudahTegurKlaim = false;
+    if (isOnboarding) simpanPenandaTahap(jid, user, tahap);
+    store.tambahHistory(jid, 'user', teks);
+    store.tambahHistory(jid, 'assistant', hasil.isi);
+    store.sentuhInteraksi(jid);
 
-    for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
-      let completion;
-      try {
-        completion = await llm.panggilChat({
-          tier,
-          messages,
-          tools,
-          temperature: isOnboarding ? 0.6 : 0.5,
-          maxTokens: isOnboarding ? 2000 : 1200,
-        });
-      } catch (err) {
-        console.error(`❌ Error LLM (${tier}):`, err.message);
-        return ['Maaf nih, koneksiku lagi agak bermasalah sebentar. Coba kirim ulang ya.'];
-      }
+    const pesanSebelumnya = [...history].reverse().find((h) => h.role === 'assistant')?.content || '';
+    jadwalkanEkstraksi(jid, teks, hasil.isi, pesanSebelumnya);
 
-      const pesanAi = completion.choices?.[0]?.message;
-      if (!pesanAi) {
-        return ['Maaf, pesan barusan agak kepotong di aku. Bisa diulangi sebentar?'];
-      }
-      messages.push(pesanAi);
-
-      if (!pesanAi.tool_calls || pesanAi.tool_calls.length === 0) {
-        const isi = rapikanJawaban(pesanAi.content);
-        if (!isi) {
-          return ['Maaf, balasan kosong dari server AI. Bisa coba kirim lagi?'];
-        }
-
-        // Pengaman anti-klaim palsu untuk mode onboarding (rencana/jadwal diklaim tersimpan padahal simpan_plan_user belum sukses)
-        if (isOnboarding && tahap === 'SUSUN_RENCANA' && !toolSukses.has('simpan_plan_user') && !sudahTegurKlaim && POLA_KLAIM_PLAN_TERSIMPAN.test(isi)) {
-          sudahTegurKlaim = true;
-          messages.push({
-            role: 'user',
-            content:
-              '[PESAN SISTEM] Kamu barusan menyatakan rencana/jadwal sudah disimpan atau aktif, padahal tool `simpan_plan_user` BELUM berhasil dipanggil di giliran ini. ' +
-              'Jika user sudah setuju dengan rencana & jadwalnya, PANGGIL tool `simpan_plan_user` SEKARANG (sertakan `kondisi_fisik_dan_cedera`, `detail_program`, dan `daftar_jadwal`). ' +
-              'Jika user belum setuju atau screening fisik belum selesai, tulis ulang jawabanmu tanpa mengklaim rencana sudah disimpan. Jangan sebut pesan sistem ini.',
-          });
-          continue;
-        }
-
-        // Pengaman anti-klaim palsu untuk mode harian
-        const adaPencatatSukses = [...toolSukses].some((n) => TOOL_PENCATAT.has(n));
-        const adaBacaData = [...toolSukses].some((n) => TOOL_BACA_DATA.has(n));
-        if (!isOnboarding && !adaPencatatSukses && !adaBacaData && !sudahTegurKlaim && POLA_KLAIM_TERCATAT.test(isi)) {
-          sudahTegurKlaim = true;
-          messages.push({
-            role: 'user',
-            content:
-              '[PESAN SISTEM] Kamu barusan menyatakan data sudah dicatat/disimpan, padahal belum ada tool pencatat yang dipanggil di giliran ini. ' +
-              'Jika user memang baru memberikan data baru yang jelas, panggil tool yang sesuai SEKARANG. ' +
-              'Jika yang kamu maksud adalah data LAMA yang sudah ada di LOG/STATE, JANGAN panggil tool pencatat; tulis ulang jawabanmu dengan jelas bahwa itu catatan sebelumnya. ' +
-              'Jika datanya belum jelas, tanyakan detailnya tanpa mengklaim sudah dicatat. Jangan sebut pesan sistem ini.',
-          });
-          continue;
-        }
-
-        // Tandai refleksi selesai / tahap penyusunan rencana agar tidak mundur lagi ke Grill Me
-        if (tahap === 'REFLEKSI') {
-          store.updateUser(jid, { profil: { _sudah_refleksi: true } });
-        } else if (tahap === 'SUSUN_RENCANA' && isOnboarding && user.profil?._tahap !== 'SUSUN_RENCANA') {
-          const terkini = store.getUser(jid);
-          if (terkini?.status === 'ONBOARDING') {
-            store.updateUser(jid, { profil: { _tahap: 'SUSUN_RENCANA' } });
-          }
-        }
-
-        // Simpan ke riwayat percakapan
-        store.tambahHistory(jid, 'user', teks);
-        store.tambahHistory(jid, 'assistant', isi);
-        store.sentuhInteraksi(jid);
-
-        return [...pecahBubble(isi), ...konteks.pesanTambahan];
-      }
-
-      // Eksekusi setiap tool_call
-      for (const tc of pesanAi.tool_calls) {
-        const namaTool = tc.function?.name;
-        let args = {};
-        let argsRusak = false;
-        try {
-          const parsed = JSON.parse(tc.function?.arguments || '{}');
-          args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-        } catch {
-          argsRusak = true;
-        }
-
-        const handler = eksekutorTools[namaTool];
-        let hasil;
-        if (argsRusak) {
-          // Jangan jalankan tool dengan argumen kosong (bisa menyimpan data sampah); minta AI mengulang
-          hasil = {
-            ok: false,
-            error: `ARGUMEN_TIDAK_VALID: argumen untuk ${namaTool} bukan JSON yang valid (mungkin terpotong). Panggil ulang tool ini dengan argumen JSON lengkap.`,
-          };
-        } else if (!handler) {
-          hasil = { ok: false, error: `Tool ${namaTool} tidak tersedia di mode ini.` };
-        } else {
-          try {
-            hasil = await handler(args, konteks);
-            if (hasil?.ok) toolSukses.add(namaTool);
-          } catch (err) {
-            hasil = { ok: false, error: err.message };
-          }
-        }
-
-        messages.push({
-          role: 'tool',
-          tool_call_id: tc.id,
-          content: JSON.stringify(hasil),
-        });
-      }
-    }
-
-    return ['Maaf, prosesnya terlalu panjang. Coba ulangi pesanmu dengan lebih singkat ya.'];
+    return [...konteks.pesanSebelum, ...pecahBubble(hasil.isi), ...konteks.pesanTambahan];
   }
 
   return {
     prosesPesan,
     cekPerintahTeamHore,
+    tungguSemuaEkstraksi,
   };
 }
 

@@ -29,6 +29,117 @@ const SCHEMA_JADWAL_ITEM = {
   required: ['nama_rutinitas', 'hari_pola', 'jam_wib'],
 };
 
+/**
+ * Kunci baku faktor kesehatan + alias yang sering dipakai AI, supaya tidak muncul
+ * kunci kembar seperti "stres", "tingkat_stres", "stress_kerja" yang tidak bisa di-merge.
+ */
+const FAKTOR_KESEHATAN_BAKU = {
+  stres: { label: 'tingkat stres', alias: ['stress', 'tingkat_stres', 'stres_kerja', 'stress_kerja', 'tekanan_kerja', 'beban_kerja', 'tingkat_stress'] },
+  pola_lembur: { label: 'pola lembur/jam kerja panjang', alias: ['lembur', 'jam_lembur', 'kerja_lembur', 'jam_kerja_panjang', 'shift_kerja', 'kerja_shift'] },
+  kualitas_tidur: { label: 'kualitas tidur', alias: ['tidur', 'jam_tidur', 'pola_tidur', 'insomnia', 'kurang_tidur'] },
+  riwayat_penyakit_keluarga: { label: 'riwayat penyakit keluarga', alias: ['riwayat_keluarga', 'penyakit_keluarga', 'keturunan', 'penyakit_keturunan'] },
+  asupan_gula: { label: 'asupan gula/minuman manis', alias: ['gula', 'minuman_manis', 'makanan_manis', 'konsumsi_gula'] },
+  asupan_garam: { label: 'asupan garam/makanan asin', alias: ['garam', 'makanan_asin', 'natrium', 'konsumsi_garam', 'micin'] },
+  kafein: { label: 'kafein/kopi', alias: ['kopi', 'asupan_kafein', 'minum_kopi', 'konsumsi_kopi', 'energy_drink'] },
+  rokok: { label: 'rokok/vape', alias: ['merokok', 'kebiasaan_merokok', 'vape', 'vaping', 'konsumsi_rokok'] },
+  alkohol: { label: 'alkohol', alias: ['minum_alkohol', 'konsumsi_alkohol'] },
+  aktivitas_fisik: { label: 'aktivitas fisik', alias: ['olahraga', 'kebiasaan_olahraga', 'gerak', 'aktivitas_harian'] },
+  screen_time: { label: 'screen time', alias: ['gadget', 'layar', 'main_hp', 'waktu_layar'] },
+  perjalanan_harian: { label: 'perjalanan harian/commute', alias: ['commute', 'perjalanan', 'macet', 'transportasi', 'perjalanan_kerja'] },
+  lingkungan: { label: 'kualitas lingkungan', alias: ['kualitas_lingkungan', 'polusi', 'lingkungan_rumah', 'lingkungan_kerja'] },
+  dukungan_sosial: { label: 'dukungan sosial', alias: ['dukungan_keluarga', 'support_system', 'teman_olahraga', 'dukungan'] },
+  kesehatan_mental: { label: 'kesehatan mental/mood', alias: ['mental', 'mood', 'kecemasan', 'cemas', 'depresi', 'burnout'] },
+  obat_rutin: { label: 'obat rutin', alias: ['obat', 'konsumsi_obat', 'obat_harian'] },
+  alergi: { label: 'alergi/pantangan', alias: ['pantangan_makanan', 'pantangan', 'alergi_makanan'] },
+  kehamilan_menyusui: { label: 'kehamilan/menyusui', alias: ['hamil', 'kehamilan', 'menyusui', 'status_kehamilan'] },
+  siklus_haid: { label: 'siklus haid', alias: ['haid', 'menstruasi', 'siklus_menstruasi'] },
+};
+
+const PETA_ALIAS_FAKTOR = new Map();
+for (const [baku, { alias }] of Object.entries(FAKTOR_KESEHATAN_BAKU)) {
+  PETA_ALIAS_FAKTOR.set(baku, baku);
+  for (const a of alias) PETA_ALIAS_FAKTOR.set(a, baku);
+}
+
+function keSnakeCase(teks) {
+  return String(teks || '')
+    .slice(0, 80)
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^\p{L}\p{N}]+/gu, '_')
+    .replace(/^_+/, '')
+    .replace(/_+$/, '')
+    .slice(0, 40);
+}
+
+function normalisasiKunciFaktor(kunci) {
+  return PETA_ALIAS_FAKTOR.get(keSnakeCase(kunci)) || null;
+}
+
+function nilaiFaktorKeTeks(nilai) {
+  if (typeof nilai === 'string') return nilai.trim().slice(0, 200);
+  if (typeof nilai === 'number' || typeof nilai === 'boolean') return String(nilai);
+  return '';
+}
+
+/**
+ * Gabungkan faktor kesehatan baru ke yang lama: faktor baru menambah/memperbarui, faktor lama TIDAK pernah terhapus.
+ * Kunci di luar daftar baku disimpan di `lainnya` agar tidak mengotori kunci utama.
+ */
+function gabungFaktorKesehatan(lama, baru) {
+  const hasil = { ...lama };
+  const lainnya = { ...hasil.lainnya };
+  const simpanLainnya = (kunci, nilai) => {
+    const k = keSnakeCase(kunci);
+    const teks = nilaiFaktorKeTeks(nilai);
+    if (k && teks) lainnya[k] = teks;
+  };
+
+  for (const [kunci, nilai] of Object.entries(baru || {})) {
+    if (keSnakeCase(kunci) === 'lainnya' && nilai && typeof nilai === 'object') {
+      Object.entries(nilai).forEach(([k2, v2]) => simpanLainnya(k2, v2));
+      continue;
+    }
+    const baku = normalisasiKunciFaktor(kunci);
+    const teks = nilaiFaktorKeTeks(nilai);
+    if (baku && teks) hasil[baku] = teks;
+    else if (!baku) simpanLainnya(kunci, nilai);
+  }
+
+  if (Object.keys(lainnya).length > 0) hasil.lainnya = lainnya;
+  return hasil;
+}
+
+/**
+ * Gabungan daftar tanpa duplikat (abaikan huruf besar/kecil), simpan maksimal `maks` item terbaru.
+ */
+function gabungDaftar(lama, baru, maks = 8) {
+  const hasil = [];
+  const sudah = new Set();
+  for (const item of [...(Array.isArray(lama) ? lama : []), ...(Array.isArray(baru) ? baru : [baru])]) {
+    const teks = String(item ?? '').trim();
+    if (!teks || sudah.has(teks.toLowerCase())) continue;
+    sudah.add(teks.toLowerCase());
+    hasil.push(teks);
+  }
+  return hasil.slice(-maks);
+}
+
+/**
+ * Catatan peristiwa penting (memori jangka panjang ringan), format "YYYY-MM-DD: isi", maksimal `maks` terbaru.
+ */
+function tambahPeristiwa(lama, baru, tanggal, maks = 20) {
+  const daftar = Array.isArray(lama) ? [...lama] : [];
+  const isiLama = new Set(daftar.map((d) => String(d).replace(/^\d{4}-\d{2}-\d{2}: /, '').toLowerCase()));
+  for (const item of Array.isArray(baru) ? baru : [baru]) {
+    const teks = String(item ?? '').trim().slice(0, 160);
+    if (!teks || isiLama.has(teks.toLowerCase())) continue;
+    isiLama.add(teks.toLowerCase());
+    daftar.push(`${tanggal}: ${teks}`);
+  }
+  return daftar.slice(-maks);
+}
+
 const PROPS_PROFIL_USER = {
   nama: { type: 'string', description: 'Nama user yang sudah dikonfirmasi (tanpa sapaan), misal "Mirza".' },
   panggilan: {
@@ -58,6 +169,14 @@ const PROPS_PROFIL_USER = {
   },
   kebiasaan_lain: { type: 'string', description: 'Hobi, kebiasaan harian lain, atau preferensi makanan/aktivitas.' },
   catatan_tambahan: { type: 'string', description: 'Info penting lain.' },
+  faktor_kesehatan: {
+    type: 'object',
+    additionalProperties: { type: 'string' },
+    description:
+      'Faktor yang memengaruhi kesehatan user, berupa pasangan kunci: ringkasan singkat. Otomatis digabung (faktor lama tidak terhapus). ' +
+      `Pakai kunci baku bila cocok: ${Object.keys(FAKTOR_KESEHATAN_BAKU).join(', ')}. ` +
+      'Contoh: {"stres": "tinggi menjelang deadline", "riwayat_penyakit_keluarga": "ayah hipertensi", "kafein": "kopi 3 gelas/hari"}.',
+  },
 };
 
 const TOOLS_ONBOARDING = [
@@ -297,10 +416,36 @@ function kumpulkanUpdateProfil(args) {
   return fields;
 }
 
+/**
+ * Terapkan update profil ke DB dengan aturan merge yang aman:
+ * field teks diganti, goals/sarana digabung, faktor_kesehatan di-merge, peristiwa ditambahkan.
+ */
+function terapkanUpdateProfil(store, jid, args = {}) {
+  const userLama = store.pastikanUser(jid);
+  const profilLama = userLama.profil || {};
+  const fields = kumpulkanUpdateProfil(args);
+  const profil = { ...(fields.profil || {}) };
+
+  for (const k of ['goals', 'sarana']) {
+    if (profil[k] !== undefined) profil[k] = gabungDaftar(profilLama[k], profil[k]);
+  }
+  if (args.faktor_kesehatan && typeof args.faktor_kesehatan === 'object' && !Array.isArray(args.faktor_kesehatan)) {
+    const gabung = gabungFaktorKesehatan(profilLama.faktor_kesehatan, args.faktor_kesehatan);
+    if (JSON.stringify(gabung) !== JSON.stringify(profilLama.faktor_kesehatan || {})) profil.faktor_kesehatan = gabung;
+  }
+  if (args.peristiwa && (!Array.isArray(args.peristiwa) || args.peristiwa.length > 0)) {
+    profil.catatan_peristiwa = tambahPeristiwa(profilLama.catatan_peristiwa, args.peristiwa, tanggalHariIniISO());
+  }
+
+  if (Object.keys(profil).length > 0) fields.profil = profil;
+  else delete fields.profil;
+  if (Object.keys(fields).length === 0) return userLama;
+  return store.updateUser(jid, fields);
+}
+
 function buatEksekutorTools(store) {
   async function simpanProfilHelper(args, ctx) {
-    const fields = kumpulkanUpdateProfil(args);
-    const updated = store.updateUser(ctx.jid, fields);
+    const updated = terapkanUpdateProfil(store, ctx.jid, args);
     return { ok: true, nama: updated.nama, profil: updated.profil, gaya_bahasa: updated.gaya_bahasa };
   }
 
@@ -482,6 +627,12 @@ module.exports = {
   buatEksekutorTools,
   buatTemplateUndanganTeamHore,
   kumpulkanUpdateProfil,
+  terapkanUpdateProfil,
   tebakJenisKelaminDariPanggilan,
   namaDariPanggilan,
+  FAKTOR_KESEHATAN_BAKU,
+  normalisasiKunciFaktor,
+  gabungFaktorKesehatan,
+  gabungDaftar,
+  tambahPeristiwa,
 };

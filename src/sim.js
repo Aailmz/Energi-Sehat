@@ -7,6 +7,7 @@ const { buatDb } = require('./db');
 const { buatClientAi } = require('./llm');
 const { buatMediaHandler } = require('./media');
 const { buatAgent } = require('./agent');
+const { buatEkstraktorProfil } = require('./ekstraktor');
 
 const DB_SIM = path.join(config.dirData, 'sim.db');
 
@@ -28,6 +29,7 @@ async function main() {
     kirimNotifKeJid: async (targetJid, pesan) => {
       console.log(`\n🔔 [NOTIF KE ${targetJid}]\n${pesan}\n`);
     },
+    ekstraktor: buatEkstraktorProfil({ llm, store }),
   });
 
   console.log('===============================================');
@@ -54,6 +56,7 @@ async function main() {
       if (!teks) return promptUser();
 
       if (teks === '/exit') {
+        await agent.tungguSemuaEkstraksi();
         store.close();
         rl.close();
         return;
@@ -73,6 +76,7 @@ async function main() {
       }
 
       if (teks === '/status') {
+        await agent.tungguSemuaEkstraksi();
         console.log('\n📋 STATUS USER:', JSON.stringify(store.getUser(currentUser.jid), null, 2), '\n');
         return promptUser();
       }
@@ -88,6 +92,7 @@ async function main() {
       }
 
       if (teks === '/reset') {
+        await agent.tungguSemuaEkstraksi();
         store.hapusUser(currentUser.jid);
         console.log('🧹 Data user (profil, plan, jadwal, log, & riwayat chat) direset total.\n');
         return promptUser();

@@ -3,6 +3,7 @@ const { buatDb } = require('./db');
 const { buatClientAi } = require('./llm');
 const { buatMediaHandler } = require('./media');
 const { buatAgent } = require('./agent');
+const { buatEkstraktorProfil } = require('./ekstraktor');
 const { buatScheduler } = require('./scheduler');
 const { buatKoneksiWa } = require('./wa');
 
@@ -26,6 +27,7 @@ async function main() {
     store,
     llm,
     kirimNotifKeJid: kirimPesan,
+    ekstraktor: buatEkstraktorProfil({ llm, store }),
   });
 
   wa = buatKoneksiWa({

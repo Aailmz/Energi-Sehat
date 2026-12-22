@@ -180,14 +180,20 @@ function langkahGrillMe(user, isPesanPertama) {
   return 'LANGKAH SEKARANG: Tanggapi cerita terakhir user, selipkan 1 insight kecil yang nyambung, lalu gali 1 hal dari daftar YANG MASIH PERLU DIGALI PELAN-PELAN secara natural.';
 }
 
-function buatPromptGrillMe(user, isPesanPertama) {
+function barisPencatatanProfil(opsi, namaTool) {
+  return opsi.catatOtomatis
+    ? '- Info yang user ceritakan (nama, panggilan, kondisi, kebiasaan, faktor kesehatan) tercatat otomatis di belakang layar. Kamu cukup fokus ngobrol dan memakai info itu.'
+    : `- Simpan info penting diam-diam pakai \`${namaTool}\` ke field yang tepat (\`nama\`, \`panggilan\`, \`umur\`, \`jenis_kelamin\`, \`goals\`, \`kesibukan\`, \`pola_makan_minum_tidur\`, \`kondisi_fisik_dan_cedera\`, \`sarana\`, \`hambatan\`, \`faktor_kesehatan\`).`;
+}
+
+function buatPromptGrillMe(user, isPesanPertama, opsi = {}) {
   return [
     PERSONA,
     `Gaya bicaramu: ${user.gaya_bahasa}`,
     '',
     'TAHAP SEKARANG: KENALAN & MEMAHAMI KESEHARIAN USER.',
     '- Dengarkan cerita user, tanggapi dengan hangat dan tulus seperti teman, lalu tanya 1 hal lanjutan.',
-    '- Simpan info penting diam-diam pakai `simpan_profil_sementara` ke field yang tepat (`nama`, `panggilan`, `umur`, `jenis_kelamin`, `goals`, `kesibukan`, `pola_makan_minum_tidur`, `kondisi_fisik_dan_cedera`, `sarana`, `hambatan`).',
+    barisPencatatanProfil(opsi, 'simpan_profil_sementara'),
     '- Urutan alami: panggilan, lalu apa yang lagi dirasain atau pengen dibenahi, keseharian & kerjaan, tidur, makan, minum/kopi/rokok, umur, lalu kondisi fisik/cedera/riwayat penyakit (tanya halus, jangan di awal-awal).',
     '- Jangan menanyakan domisili, status keluarga, atau hal pribadi lain di tahap ini; simpan saja kalau user cerita sendiri.',
     '- Setelah 2 sampai 3 giliran, selipkan 1 tips kecil yang bisa langsung dicoba hari ini dan nyambung dengan ceritanya, supaya user langsung merasa terbantu.',
@@ -255,17 +261,61 @@ function buatPromptOnboarding(user) {
   ].join('\n');
 }
 
-function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList) {
+// Faktor yang paling sering memengaruhi kebiasaan sehat, diurutkan dari yang paling layak digali duluan
+const FAKTOR_PRIORITAS = [
+  ['stres', 'tingkat stres kerja atau pikiran'],
+  ['pola_lembur', 'pola lembur atau jam kerja panjang'],
+  ['kualitas_tidur', 'kualitas tidur'],
+  ['riwayat_penyakit_keluarga', 'riwayat penyakit keluarga (hipertensi, diabetes, jantung)'],
+  ['asupan_gula', 'asupan gula atau minuman manis'],
+  ['asupan_garam', 'asupan garam atau makanan asin'],
+  ['kafein', 'kopi atau kafein'],
+  ['aktivitas_fisik', 'aktivitas fisik di luar rencana'],
+  ['dukungan_sosial', 'dukungan dari keluarga atau teman'],
+  ['perjalanan_harian', 'perjalanan harian atau macet'],
+  ['lingkungan', 'kualitas lingkungan sekitar (polusi, akses tempat olahraga)'],
+  ['screen_time', 'waktu di depan layar'],
+];
+
+function faktorBelumDiketahui(profil, maks = 4) {
+  const faktor = profil.faktor_kesehatan || {};
+  return FAKTOR_PRIORITAS.filter(([kunci]) => !faktor[kunci]).slice(0, maks).map(([, label]) => label);
+}
+
+function bagianProgressiveProfiling(user, opsi) {
   const p = user.profil || {};
   const belumKenal = [];
-  if (!p.umur) belumKenal.push('umur');
-  if (!p.jenis_kelamin) belumKenal.push('jenis_kelamin');
   if (!p.domisili) belumKenal.push('domisili (tinggal di mana)');
   if (!p.pekerjaan_dan_lokasi_kerja) belumKenal.push('pekerjaan & lokasi kerja');
   if (!p.status_keluarga) belumKenal.push('status keluarga');
   if (!p.kuliner_daerah) belumKenal.push('kebiasaan makan atau kuliner daerah sehari-hari');
   if (!p.kebiasaan_lain) belumKenal.push('hobi/kebiasaan harian lain');
+  const faktorBelum = faktorBelumDiketahui(p);
 
+  const baris = [
+    'MENGENAL USER PELAN-PELAN (PROGRESSIVE PROFILING):',
+    opsi.catatOtomatis
+      ? '- Detail pribadi dan faktor kesehatan yang user ceritakan tercatat otomatis di belakang layar; kamu cukup fokus ngobrol dan memakainya.'
+      : '- Setiap kali user menyebut detail pribadi atau faktor kesehatannya secara alami (misal "habis anter anak di Bekasi", "lembur terus minggu ini", "ayahku darah tinggi"), panggil `perbarui_profil_user` diam-diam (pakai `faktor_kesehatan` untuk faktor kesehatan).',
+    '- Jangan mewawancarai soal data pribadi secara frontal (jangan bertanya langsung "sudah berkeluarga belum?").',
+    '- Pakai profil, faktor kesehatan, dan catatan peristiwa untuk membuat saran makin pas (misal ada riwayat hipertensi di keluarga, perhatikan garam; lagi sering lembur, tawarkan versi latihan yang lebih singkat).',
+    '- Kalau di catatan_peristiwa ada hal yang perlu ditanyakan kabarnya (misal cedera atau sakit), tanyakan sesekali dengan peduli.',
+  ];
+  if (belumKenal.length > 0) {
+    baris.push(`- Info profil yang belum terisi (tangkap pelan-pelan dari cerita user): ${belumKenal.join(', ')}.`);
+  }
+  if (faktorBelum.length > 0 && opsi.bolehGaliFaktor) {
+    baris.push(
+      `- Di giliran ini kamu BOLEH menyelipkan 1 pertanyaan santai untuk menggali salah satu faktor yang belum diketahui (${faktorBelum.join('; ')}), ` +
+        'HANYA kalau nyambung dengan obrolan (misal user cerita pulang malam, tanya santai apakah lagi sering lembur). Kalau user sedang lapor singkat, buru-buru, atau sedang bahas hal serius, jangan menggali.',
+    );
+  } else if (faktorBelum.length > 0) {
+    baris.push('- Di giliran ini jangan menggali faktor baru; cukup tanggapi topik user.');
+  }
+  return baris;
+}
+
+function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
   return [
     PERSONA,
     `GAYA BICARA & BAHASA (ikuti sepenuhnya): ${user.gaya_bahasa}`,
@@ -279,13 +329,7 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList) {
     '- Kalau user bertanya progresnya: panggil `lihat_progres` atau rujuk data di STATE. Jangan mengarang angka.',
     '- Pertanyaan kesehatan di luar rencana tetap dijawab (ikuti aturan kesehatan di bawah).',
     '',
-    'MENGENAL USER PELAN-PELAN (PROGRESSIVE PROFILING):',
-    '- Setiap kali user menyebut detail pribadinya secara alami (misal "habis anter anak di Bekasi", "pulang kerja dari Sudirman", "makan rendang buatan istri", umur, atau hobi), panggil `perbarui_profil_user` diam-diam untuk menyimpannya.',
-    '- Jangan mewawancarai soal data pribadi secara frontal (jangan bertanya langsung "sudah berkeluarga belum?").',
-    '- Sesekali saja, kalau konteksnya pas (misal user cerita lagi hujan atau macet), boleh menyelipkan 1 basa-basi ringan yang natural. Pakai profil yang makin lengkap untuk membuat saran makanan, aktivitas, dan jadwal makin pas dengan hidupnya.',
-    belumKenal.length > 0
-      ? `- Info profil yang belum terisi (tangkap pelan-pelan secara alami): ${belumKenal.join(', ')}.`
-      : '- Profil user sudah lengkap, manfaatkan untuk pendampingan yang makin personal.',
+    ...bagianProgressiveProfiling(user, opsi),
     '',
     ATURAN_UMUM_WA,
     '',
