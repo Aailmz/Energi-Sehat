@@ -1638,3 +1638,103 @@ test('scheduler: tugas harian jalan sekali setelah jamnya, disusulkan maks 2 jam
   assert.equal(await uji2.scheduler.jalankanCekKendorTeamHore(nanti(6, '20:30')), 1);
   store.close();
 });
+
+// ========== LLM: KENDALI REASONING & EKSTRAKTOR TANPA KEHILANGAN INFO ==========
+
+function clientPalsu(respons) {
+  const payloads = [];
+  return {
+    payloads,
+    chat: {
+      completions: {
+        async create(payload) {
+          payloads.push(payload);
+          const r = respons[Math.min(payloads.length - 1, respons.length - 1)];
+          if (r instanceof Error) throw r;
+          return r;
+        },
+      },
+    },
+  };
+}
+
+const AI_UJI = { modelSmart: 'smart-x', modelCheap: 'cheap-x', modelMedia: 'media-x', reasoning: { cheap: 'none' } };
+const jawab = (content, finish = 'stop') => ({ choices: [{ finish_reason: finish, message: { role: 'assistant', content } }] });
+
+test('llm: reasoning_effort dikirim sesuai tier, dan model yang menolaknya otomatis diulang tanpa parameter itu', async () => {
+  const { buatClientAi } = require('../src/llm');
+  const client = clientPalsu([jawab('ok'), jawab('ok')]);
+  const llm = buatClientAi(AI_UJI, { client });
+  await llm.panggilChat({ tier: 'cheap', messages: [] });
+  await llm.panggilChat({ tier: 'smart', messages: [] });
+  assert.equal(client.payloads[0].reasoning_effort, 'none');
+  assert.equal(client.payloads[1].reasoning_effort, undefined);
+
+  const tolak = Object.assign(new Error('unsupported parameter: reasoning_effort'), { status: 400 });
+  const client2 = clientPalsu([tolak, jawab('ok'), jawab('ok lagi')]);
+  const llm2 = buatClientAi(AI_UJI, { client: client2 });
+  const res = await llm2.panggilChat({ tier: 'cheap', messages: [] });
+  assert.equal(res.choices[0].message.content, 'ok');
+  assert.equal(client2.payloads[1].reasoning_effort, undefined);
+  await llm2.panggilChat({ tier: 'cheap', messages: [] });
+  assert.equal(client2.payloads.length, 3); // tidak dicoba lagi dengan reasoning_effort
+  assert.equal(client2.payloads[2].reasoning_effort, undefined);
+
+  // Error 400 lain (bukan soal reasoning) tetap dilempar
+  const rusak = Object.assign(new Error('messages invalid'), { status: 400 });
+  const llm3 = buatClientAi(AI_UJI, { client: clientPalsu([rusak, rusak]) });
+  await assert.rejects(llm3.panggilChat({ tier: 'cheap', messages: [] }), /messages invalid/);
+});
+
+test('llm: jawaban kosong karena token habis untuk reasoning diulang sekali dengan batas lebih besar', async () => {
+  const { buatClientAi } = require('../src/llm');
+  const client = clientPalsu([jawab('', 'length'), jawab('{"nama":"Dimas"}')]);
+  const llm = buatClientAi(AI_UJI, { client });
+  const res = await llm.panggilChat({ tier: 'cheap', messages: [], maxTokens: 700 });
+  assert.equal(res.choices[0].message.content, '{"nama":"Dimas"}');
+  assert.equal(client.payloads[1].max_tokens, 2100);
+
+  // Terpotong tapi sudah ada isi -> tidak diulang
+  const client2 = clientPalsu([jawab('Halo, lagi', 'length')]);
+  await buatClientAi(AI_UJI, { client: client2 }).panggilChat({ tier: 'cheap', messages: [], maxTokens: 700 });
+  assert.equal(client2.payloads.length, 1);
+});
+
+test('ekstraktor: teks profil digabung tanpa menimpa info lama, koreksi lewat "ganti", dan goals mirip tidak dobel', async () => {
+  const { gabungTeksProfil, rakitDenganProfilLama, buatEkstraktorProfil } = require('../src/ekstraktor');
+  const { gabungDaftar } = require('../src/tools');
+
+  assert.equal(gabungTeksProfil('tidur jam 1, bangun jam 6', 'weekend tidur sampai siang'), 'tidur jam 1, bangun jam 6; weekend tidur sampai siang');
+  assert.equal(gabungTeksProfil('tidur jam 1', 'Tidur jam 1, weekend sampai siang'), 'Tidur jam 1, weekend sampai siang'); // sudah ringkasan gabungan
+  assert.equal(gabungTeksProfil('tidur jam 1, weekend sampai siang', 'weekend sampai siang'), 'tidur jam 1, weekend sampai siang'); // tidak ada info baru
+  const panjang = gabungTeksProfil(`${'a'.repeat(250)}; ${'b'.repeat(120)}`, 'c'.repeat(100));
+  assert.ok(panjang.length <= 400);
+  assert.ok(panjang.endsWith('c'.repeat(100))); // info terbaru dipertahankan, yang paling lama dibuang
+
+  const hasil = rakitDenganProfilLama(
+    { kesibukan: 'sering lembur', domisili: 'Bekasi', hambatan: 'malas' },
+    { ganti: { kesibukan: 'kerja kantor, sudah tidak lembur' } },
+    { kesibukan: 'kerja kantor', domisili: 'Jakarta', hambatan: 'malas' },
+  );
+  assert.equal(hasil.kesibukan, 'kerja kantor, sudah tidak lembur'); // koreksi menggantikan
+  assert.equal(hasil.domisili, 'Bekasi'); // field identitas diganti biasa
+  assert.equal(hasil.hambatan, undefined); // tidak ada yang berubah
+
+  assert.deepEqual(gabungDaftar(['mengecilkan perut buncit'], ['Mengecilkan perut buncit (prioritas utama)', 'tidur cukup']), [
+    'mengecilkan perut buncit',
+    'tidur cukup',
+  ]);
+
+  // Alur penuh: pola tidur lama tetap ada setelah info weekend masuk
+  const store = buatDb(':memory:');
+  const jid = '628900@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', profil: { pola_makan_minum_tidur: 'tidur jam 1, ngemil gorengan saat lembur' } });
+  const llm = llmPencatat('{"pola_makan_minum_tidur": "weekend tidur sampai siang", "kondisi_fisik_dan_cedera": "lutut kiri pernah cedera"}');
+  await buatEkstraktorProfil({ llm, store }).jalankan({ jid, teksUser: 'weekend tidur sampe siang, lutut kiri pernah cedera', balasan: 'ok' });
+  const p = store.getUser(jid).profil;
+  assert.equal(p.pola_makan_minum_tidur, 'tidur jam 1, ngemil gorengan saat lembur; weekend tidur sampai siang');
+  assert.equal(p.kondisi_fisik_dan_cedera, 'lutut kiri pernah cedera');
+  assert.equal(llm.panggilan[0].maxTokens, 1200);
+  assert.match(llm.panggilan[0].messages[0].content, /objek "ganti"/);
+  store.close();
+});
