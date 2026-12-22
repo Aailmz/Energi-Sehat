@@ -247,9 +247,11 @@ test('format: daftar poin berjarak baris kosong tetap 1 bubble dan jumlah bubble
   const daftar = pecahBubble('Ini tipsnya:\n\n- Minum air\n\n- Jalan 10 menit\n\n- Tidur sebelum jam 23');
   assert.deepEqual(daftar, ['Ini tipsnya:\n- Minum air\n- Jalan 10 menit\n- Tidur sebelum jam 23']);
 
+  // Maksimal 3 bubble, paragraf berlebih digabung merata (bukan ditumpuk semua di bubble terakhir)
   const banyak = pecahBubble('Satu.\n\nDua.\n\nTiga.\n\nEmpat.\n\nLima.\n\nEnam.');
-  assert.equal(banyak.length, 4);
-  assert.equal(banyak[3], 'Empat.\n\nLima.\n\nEnam.');
+  assert.deepEqual(banyak, ['Satu.\n\nDua.', 'Tiga.\n\nEmpat.', 'Lima.\n\nEnam.']);
+  assert.deepEqual(pecahBubble('A.\n\nB.\n\nC.\n\nD. Gimana, sreg?'), ['A.', 'B.', 'C.\n\nD. Gimana, sreg?']);
+  assert.deepEqual(pecahBubble('A.\n\nB.\n\nC.', 1), ['A.\n\nB.\n\nC.']);
 });
 
 test('prompt: flag internal berawalan _ tidak bocor ke prompt', () => {
@@ -1994,5 +1996,33 @@ test('jadwal: pengingat yang jamnya hari ini sudah lewat ditandai di STATE dan h
     assert.equal(nanti.catatan, undefined);
     assert.doesNotMatch(buatPromptHarian(store.getUser(jid), store.getJadwalUser(jid), [], [], {}), /23:59 WIB [^\n]*SUDAH LEWAT/);
   }
+  store.close();
+});
+
+test('agent: kartu rencana ikut dihitung, total balasan tetap maksimal 3 bubble', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628911@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'aman', _tahap: 'SUSUN_RENCANA' } });
+  const llm = llmBerurutan([
+    { tool: 'simpan_plan_user', args: { ringkasan_plan: 'Jalan siang 15 menit', daftar_jadwal: [{ nama_rutinitas: 'Jalan siang', hari_pola: 'hari_kerja', jam_wib: '12:30' }] } },
+    'Sip, rencananya udah tersimpan ya.\n\nRingkasannya ada di atas.\n\nOh ya, mau ajak satu orang jadi Team Hore?\n\nAtau nanti dulu juga boleh.',
+  ]);
+  const balasan = await buatAgent({ store, llm }).prosesPesan({ jid, teks: 'oke setuju, kunci aja' });
+  assert.equal(balasan.length, 3);
+  assert.match(balasan[0], /Rencana Dimas/);
+  assert.match(balasan[2], /Team Hore\?\n\nAtau nanti dulu/);
+  store.close();
+});
+
+test('prompt grill me: panggilan cukup ditanya sekali di sapaan pembuka, giliran berikutnya tidak menanyakannya lagi', () => {
+  const { buatPromptGrillMe } = require('../src/prompts');
+  const store = buatDb(':memory:');
+  const jid = '628912@s.whatsapp.net';
+  store.pastikanUser(jid, null);
+  const user = store.updateUser(jid, { profil: { nama_wa: 'Dimas' } });
+  const prompt = buatPromptGrillMe(user, false, { catatOtomatis: true });
+  assert.match(prompt, /JANGAN tanyakan lagi/);
+  assert.match(prompt, /cuma menyebut nama, langsung sapa dengan Mas \+ nama/);
+  assert.doesNotMatch(prompt, /YANG MASIH PERLU DIGALI[^\n]*panggilan/);
   store.close();
 });
