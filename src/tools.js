@@ -1,5 +1,5 @@
 const config = require('./config');
-const { tanggalHariIniISO } = require('./waktu');
+const { tanggalHariIniISO, normalisasiJam, normalisasiHariPola } = require('./waktu');
 
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
@@ -20,9 +20,9 @@ const SCHEMA_JADWAL_ITEM = {
     nama_rutinitas: { type: 'string', description: 'Nama singkat rutinitas, misal "Jalan pagi 20 menit" atau "Cek tensi pagi".' },
     hari_pola: {
       type: 'string',
-      description: 'Pola hari: "setiap_hari", "hari_kerja", "akhir_pekan", atau daftar hari dipisah koma misal "senin,rabu,jumat".',
+      description: 'Pola hari: "setiap_hari", "hari_kerja", "akhir_pekan", atau daftar hari dipisah koma misal "senin,rabu,jumat". Tulis "jumat" tanpa apostrof.',
     },
-    jam_wib: { type: 'string', description: 'Jam pengingat dalam format 24 jam HH:MM WIB, misal "06:30" atau "20:00".' },
+    jam_wib: { type: 'string', description: 'Jam pengingat format 24 jam HH:MM saja tanpa teks lain, misal "06:30" atau "20:00" (jam 7 malam = "19:00").' },
     tipe: { type: 'string', enum: ['PENGINGAT', 'CHECKIN'], description: 'PENGINGAT untuk mulai aktivitas, CHECKIN untuk evaluasi/lapor.' },
     konteks: { type: 'string', description: 'Catatan singkat untuk pesan pengingat, misal "siapkan sepatu dan minum air putih dulu".' },
   },
@@ -206,6 +206,23 @@ function buatTemplateUndanganTeamHore(namaMember, kodeUndangan, botPhone = confi
   ].join('\n\n');
 }
 
+/**
+ * Kembalikan daftar alasan untuk setiap jadwal yang jam atau pola harinya tidak bisa dipahami.
+ */
+function cariJadwalTidakValid(daftarJadwal) {
+  const masalah = [];
+  (Array.isArray(daftarJadwal) ? daftarJadwal : []).forEach((item, idx) => {
+    const nama = item?.nama_rutinitas || `jadwal ke-${idx + 1}`;
+    if (!normalisasiJam(item?.jam_wib || item?.jam)) {
+      masalah.push(`"${nama}" jam "${item?.jam_wib ?? ''}" tidak dikenali`);
+    }
+    if (!normalisasiHariPola(item?.hari_pola ?? item?.hari)) {
+      masalah.push(`"${nama}" hari_pola "${item?.hari_pola ?? ''}" tidak dikenali`);
+    }
+  });
+  return masalah;
+}
+
 function kumpulkanUpdateProfil(args) {
   const profilUpdate = {};
   const kunciLangsung = [
@@ -273,6 +290,18 @@ function buatEksekutorTools(store) {
           ok: false,
           error:
             'BELUM_SCREENING_FISIK: Kamu belum menggali kondisi fisik, riwayat cedera (kaki, lutut, pinggang, bahu), atau riwayat keluhan/penyakit user. Tanyakan dulu dengan santai supaya saran olahraganya benar-benar aman sebelum menyimpan rencana.',
+        };
+      }
+
+      // Gate 3: semua jadwal yang disepakati harus valid, jangan ada yang terbuang diam-diam
+      const jadwalTidakValid = cariJadwalTidakValid(args.daftar_jadwal || []);
+      if (jadwalTidakValid.length > 0) {
+        return {
+          ok: false,
+          error:
+            `JADWAL_TIDAK_VALID: ${jadwalTidakValid.join('; ')}. ` +
+            'Perbaiki lalu panggil ulang simpan_plan_user: jam_wib wajib format 24 jam HH:MM (misal "06:30", "20:00"), ' +
+            'hari_pola salah satu dari "setiap_hari", "hari_kerja", "akhir_pekan", atau daftar hari seperti "senin,rabu,jumat". Tidak ada yang disimpan dulu.',
         };
       }
 

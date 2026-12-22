@@ -2,7 +2,7 @@ const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam } = require('./waktu');
+const { tanggalHariIniISO, tanggalMundurISO, normalisasiJam, normalisasiHariPola } = require('./waktu');
 
 const VERSI_SKEMA = 1;
 const GAYA_BAHASA_DEFAULT = 'Santai, hangat, akrab, dan sopan seperti teman dekat yang paham kesehatan. Pakai bahasa obrolan WA sehari-hari (aku/kamu, bukan bahasa buku/artikel atau "Anda").';
@@ -206,11 +206,12 @@ function buatDb(lokasiDb) {
       `);
       for (const item of items) {
         const jam = normalisasiJam(item.jam_wib || item.jam);
-        if (!jam) continue;
+        const hariPola = normalisasiHariPola(item.hari_pola ?? item.hari);
+        if (!jam || !hariPola) continue;
         insert.run(
           userJid,
           String(item.nama_rutinitas || item.nama || 'Rutinitas Sehat').trim(),
-          String(item.hari_pola || item.hari || 'setiap_hari').toLowerCase().trim(),
+          hariPola,
           jam,
           String(item.tipe || 'PENGINGAT').toUpperCase() === 'CHECKIN' ? 'CHECKIN' : 'PENGINGAT',
           String(item.konteks || '').trim(),
@@ -223,14 +224,20 @@ function buatDb(lokasiDb) {
 
   function tambahJadwalUser(userJid, item) {
     const jam = normalisasiJam(item.jam_wib || item.jam);
-    if (!jam) throw new Error(`Format jam tidak valid: ${item.jam_wib || item.jam}`);
+    if (!jam) {
+      throw new Error(`Format jam tidak valid: ${item.jam_wib || item.jam}. Pakai format 24 jam HH:MM, misal 06:30 atau 20:00.`);
+    }
+    const hariPola = normalisasiHariPola(item.hari_pola ?? item.hari);
+    if (!hariPola) {
+      throw new Error(`Pola hari tidak dikenali: ${item.hari_pola}. Pakai setiap_hari, hari_kerja, akhir_pekan, atau daftar hari seperti senin,rabu,jumat.`);
+    }
     const info = db.prepare(`
       INSERT INTO jadwal_user (user_jid, nama_rutinitas, hari_pola, jam_wib, tipe, konteks, aktif)
       VALUES (?, ?, ?, ?, ?, ?, 1)
     `).run(
       userJid,
       String(item.nama_rutinitas || item.nama || 'Rutinitas Sehat').trim(),
-      String(item.hari_pola || item.hari || 'setiap_hari').toLowerCase().trim(),
+      hariPola,
       jam,
       String(item.tipe || 'PENGINGAT').toUpperCase() === 'CHECKIN' ? 'CHECKIN' : 'PENGINGAT',
       String(item.konteks || '').trim(),
