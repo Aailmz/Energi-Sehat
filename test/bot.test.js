@@ -1919,3 +1919,35 @@ test('tools: jeda memakai tanggal mulai dari ucapan user kalau AI lupa mengisi m
   assert.match(buatPromptHarian(store.getUser(jid), [], [], [], {}), /PATOKAN TANGGAL: besok \d{4}-\d{2}-\d{2}, lusa/);
   store.close();
 });
+
+test('agent: koreksi jeda yang cuma ditulis tanpa jeda_pendampingan ditegur sampai jedanya benar-benar diubah', async () => {
+  const { tebakTanggalMulaiDariTeks } = require('../src/waktu');
+  const { sedangJeda, jedaTerjadwal } = require('../src/db');
+  const store = buatDb(':memory:');
+  const jid = '628908@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', status: 'AKTIF' });
+  const teks = 'eh maksudku jedanya mulai minggu depan ya, minggu ini aku masih ngantor';
+  const mulai = tebakTanggalMulaiDariTeks(teks);
+  // Jeda terlanjur dipasang mulai hari ini sampai Senin depan, padahal user maksudnya minggu depan
+  store.jedaPendampingan(jid, mulai);
+  assert.equal(sedangJeda(store.getUser(jid)), true);
+  const llm = llmBerurutan([
+    'Oh iya, maaf, aku koreksi ya. Jadi minggu ini pengingatnya tetap jalan, jedanya baru mulai Senin depan ya.',
+    { tool: 'jeda_pendampingan', args: { mulai_tanggal: mulai, jumlah_hari: 7 } },
+    'Beres, jedanya aku geser mulai Senin depan. Minggu ini pengingat tetap jalan ya.',
+  ]);
+  const agent = buatAgent({ store, llm });
+  await agent.prosesPesan({ jid, teks });
+  assert.equal(llm.panggilan.length, 3);
+  assert.match(llm.panggilan[1].at(-1).content, /\[PESAN SISTEM\].*jeda_pendampingan/s);
+  const user = store.getUser(jid);
+  assert.equal(user.jeda_mulai, mulai);
+  assert.equal(sedangJeda(user), false);
+  assert.equal(jedaTerjadwal(user), true);
+
+  // Pertanyaan balik soal jeda bukan klaim, jadi tidak ditegur
+  const llm2 = llmBerurutan(['Boleh. Jedanya mau mulai kapan, minggu ini atau minggu depan?']);
+  await buatAgent({ store, llm: llm2 }).prosesPesan({ jid, teks: 'kayaknya aku mau jeda dulu deh' });
+  assert.equal(llm2.panggilan.length, 1);
+  store.close();
+});
