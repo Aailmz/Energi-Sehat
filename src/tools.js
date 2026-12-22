@@ -672,7 +672,7 @@ function buatEksekutorTools(store) {
         catatan:
           catatanJadwalLewat(jadwals, zonaUser(userBaru)) +
           'Kartu ringkasan rencana (fokus, langkah, Plan B, jadwal pengingat) otomatis terkirim tepat SEBELUM balasanmu. ' +
-          'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"), lalu tawarkan Team Hore.',
+          'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"), lalu tawarkan Team Hore. Kartunya sudah makan 1 bubble, jadi balasanmu maksimal 2 paragraf pendek.',
       };
     },
 

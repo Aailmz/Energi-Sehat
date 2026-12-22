@@ -141,7 +141,8 @@ function tentukanTahapOnboarding(user, history, teksBaru) {
   return 'GRILL_ME';
 }
 
-const MAKS_BUBBLE = 4;
+// Sama dengan aturan di prompt: maksimal 3 bubble per balasan (kartu rencana & template undangan ikut dihitung)
+const MAKS_BUBBLE = 3;
 const POLA_BARIS_DAFTAR = /^(?:[-•*]|\d+[.)])\s+/;
 
 /**
@@ -171,10 +172,22 @@ function pecahBubble(teks, maksBubble = MAKS_BUBBLE) {
     }
   }
 
-  if (hasil.length > maksBubble) {
-    const kepala = hasil.slice(0, maksBubble - 1);
-    kepala.push(hasil.slice(maksBubble - 1).join('\n\n'));
-    return kepala;
+  return hasil.length > maksBubble ? gabungMerata(hasil, maksBubble) : hasil;
+}
+
+/**
+ * Gabung paragraf berlebih jadi tepat `maks` bubble dengan ukuran merata (sisa ditaruh di bubble belakang),
+ * supaya tidak ada satu bubble terakhir yang menampung semua sisa paragraf.
+ */
+function gabungMerata(bagian, maks) {
+  const dasar = Math.floor(bagian.length / maks);
+  const sisa = bagian.length % maks;
+  const hasil = [];
+  let i = 0;
+  for (let b = 0; b < maks; b++) {
+    const ukuran = dasar + (b >= maks - sisa ? 1 : 0);
+    hasil.push(bagian.slice(i, i + ukuran).join('\n\n'));
+    i += ukuran;
   }
   return hasil;
 }
@@ -629,7 +642,9 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
     const pesanSebelumnya = [...history].reverse().find((h) => h.role === 'assistant')?.content || '';
     jadwalkanEkstraksi(jid, teks, hasil.isi, pesanSebelumnya);
 
-    return [...konteks.pesanSebelum, ...pecahBubble(hasil.isi), ...konteks.pesanTambahan];
+    // Kartu rencana / template undangan ikut makan jatah bubble, jadi total pesan tetap maksimal MAKS_BUBBLE
+    const jatahBubbleAi = Math.max(1, MAKS_BUBBLE - konteks.pesanSebelum.length - konteks.pesanTambahan.length);
+    return [...konteks.pesanSebelum, ...pecahBubble(hasil.isi, jatahBubbleAi), ...konteks.pesanTambahan];
   }
 
   return {
