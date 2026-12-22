@@ -27,6 +27,19 @@ const FIELD_TEKS = [
   'kebiasaan_lain',
 ];
 const FIELD_DAFTAR = ['goals', 'sarana', 'peristiwa'];
+// Field cerita yang terus bertambah: info baru digabung dengan yang lama, bukan menimpa
+const FIELD_TEKS_AKUMULATIF = new Set([
+  'usia_dan_postur',
+  'kesibukan',
+  'pola_makan_minum_tidur',
+  'kondisi_fisik_dan_cedera',
+  'preferensi_aktivitas',
+  'hambatan',
+  'pekerjaan_dan_lokasi_kerja',
+  'kuliner_daerah',
+  'kebiasaan_lain',
+]);
+const MAKS_PANJANG_TEKS_PROFIL = 400;
 
 const PROMPT_EKSTRAKSI = [
   'Kamu adalah pencatat profil untuk pendamping hidup sehat di WhatsApp.',
@@ -45,7 +58,9 @@ const PROMPT_EKSTRAKSI = [
   '- "peristiwa": maksimal 2 kejadian penting yang perlu diingat untuk pendampingan ke depan, misal "lutut kiri sakit habis futsal" atau "mulai kerja shift malam". JANGAN masukkan laporan rutin makan/olahraga.',
   '',
   'Aturan:',
-  '- Untuk field teks yang SUDAH ADA di PROFIL SAAT INI: kalau ada info baru, tulis ringkasan gabungan (info lama + baru) dalam 1 kalimat padat. Kalau tidak ada info baru, jangan tulis field itu.',
+  '- Untuk field teks, tulis HANYA info barunya secara padat (jangan ulang info yang sudah ada di PROFIL SAAT INI); sistem menggabungkannya otomatis. Kalau tidak ada info baru, jangan tulis field itu.',
+  '- Kalau user MENGOREKSI atau info lama sudah tidak berlaku (misal "sekarang udah nggak lembur"), taruh versi lengkap yang benar di objek "ganti", misal {"ganti": {"kesibukan": "kerja kantor, sudah tidak lembur"}}.',
+  '- Keluhan fisik, cedera, nyeri, angka tensi/gula, penyakit, obat rutin, hamil/menyusui WAJIB masuk "kondisi_fisik_dan_cedera". Riwayat penyakit keluarga masuk "faktor_kesehatan".',
   '- Pakai PESAN SEBELUMNYA DARI PENDAMPING untuk memahami jawaban singkat user (misal user menjawab "Mas aja" atas pertanyaan panggilan).',
   '- Kalau tidak ada info baru sama sekali, keluarkan {}.',
   '- Jawab HANYA dengan satu objek JSON, tanpa teks lain dan tanpa ```.',
@@ -74,6 +89,45 @@ function sanitasiDaftarTeks(nilai) {
     .filter((x) => typeof x === 'string' && x.trim())
     .map((x) => x.trim().slice(0, 160))
     .slice(0, 6);
+}
+
+function normalisasiPembanding(teks) {
+  return String(teks || '').toLowerCase().replaceAll(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/**
+ * Gabung teks profil lama + info baru tanpa kehilangan info lama.
+ * Kalau teks baru sudah memuat yang lama (ringkasan gabungan), pakai yang baru; kalau info baru sudah tercakup, pakai yang lama.
+ * Kalau kepanjangan, segmen paling lama dibuang duluan.
+ */
+function gabungTeksProfil(lama, baru, maks = MAKS_PANJANG_TEKS_PROFIL) {
+  const teksLama = String(lama || '').trim();
+  const teksBaru = String(baru || '').trim();
+  if (!teksLama || !teksBaru) return teksBaru || teksLama;
+  const nLama = normalisasiPembanding(teksLama);
+  const nBaru = normalisasiPembanding(teksBaru);
+  if (nBaru.includes(nLama)) return teksBaru;
+  if (nLama.includes(nBaru)) return teksLama;
+  const segmen = [...teksLama.split(/;\s*/), teksBaru].filter(Boolean);
+  while (segmen.length > 1 && segmen.join('; ').length > maks) segmen.shift();
+  return segmen.join('; ').slice(-maks);
+}
+
+/**
+ * Terapkan aturan gabung/ganti ke hasil ekstraksi berdasarkan profil lama.
+ */
+function rakitDenganProfilLama(data, mentah, profilLama = {}) {
+  const ganti = mentah?.ganti && typeof mentah.ganti === 'object' && !Array.isArray(mentah.ganti) ? mentah.ganti : {};
+  const hasil = { ...data };
+  for (const k of FIELD_TEKS) {
+    if (typeof ganti[k] === 'string' && ganti[k].trim()) {
+      hasil[k] = ganti[k].trim().slice(0, MAKS_PANJANG_TEKS_PROFIL);
+    } else if (FIELD_TEKS_AKUMULATIF.has(k) && hasil[k]) {
+      hasil[k] = gabungTeksProfil(profilLama[k], hasil[k]);
+      if (hasil[k] === profilLama[k]) delete hasil[k]; // tidak ada yang berubah
+    }
+  }
+  return hasil;
 }
 
 function sanitasiHasilEkstraksi(obj) {
@@ -120,13 +174,14 @@ function buatEkstraktorProfil({ llm, store }) {
     const res = await llm.panggilChat({
       tier: 'cheap',
       temperature: 0.1,
-      maxTokens: 700,
+      maxTokens: 1200,
       messages: [
         { role: 'system', content: PROMPT_EKSTRAKSI },
         { role: 'user', content: isiUser },
       ],
     });
-    const data = sanitasiHasilEkstraksi(parseJsonDariTeks(res.choices?.[0]?.message?.content));
+    const mentah = parseJsonDariTeks(res.choices?.[0]?.message?.content);
+    const data = rakitDenganProfilLama(sanitasiHasilEkstraksi(mentah), mentah, user.profil || {});
     if (Object.keys(data).length === 0) return {};
     // User bisa saja menghapus datanya selama ekstraksi berjalan: jangan buat ulang datanya
     if (!store.getUser(jid)) return {};
@@ -137,4 +192,4 @@ function buatEkstraktorProfil({ llm, store }) {
   return { jalankan };
 }
 
-module.exports = { buatEkstraktorProfil, parseJsonDariTeks, sanitasiHasilEkstraksi };
+module.exports = { buatEkstraktorProfil, parseJsonDariTeks, sanitasiHasilEkstraksi, gabungTeksProfil, rakitDenganProfilLama };

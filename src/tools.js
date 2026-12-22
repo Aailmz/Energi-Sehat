@@ -126,13 +126,19 @@ function gabungFaktorKesehatan(lama, baru) {
 /**
  * Gabungan daftar tanpa duplikat (abaikan huruf besar/kecil), simpan maksimal `maks` item terbaru.
  */
+// "Kecilin perut buncit (prioritas utama)" dianggap sama dengan "kecilin perut buncit"
+function kunciItemDaftar(teks) {
+  return teks.toLowerCase().replaceAll(/\([^)]*\)/g, ' ').replaceAll(/[^a-z0-9]+/g, ' ').trim();
+}
+
 function gabungDaftar(lama, baru, maks = 8) {
   const hasil = [];
   const sudah = new Set();
   for (const item of [...(Array.isArray(lama) ? lama : []), ...(Array.isArray(baru) ? baru : [baru])]) {
     const teks = String(item ?? '').trim();
-    if (!teks || sudah.has(teks.toLowerCase())) continue;
-    sudah.add(teks.toLowerCase());
+    const kunci = kunciItemDaftar(teks);
+    if (!kunci || sudah.has(kunci)) continue;
+    sudah.add(kunci);
     hasil.push(teks);
   }
   return hasil.slice(-maks);

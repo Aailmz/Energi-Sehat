@@ -21,6 +21,13 @@ const config = {
     modelSmart: process.env.AI_MODEL_SMART || process.env.AI_MODEL || 'deepseek-reasoner',
     modelCheap: process.env.AI_MODEL_CHEAP || process.env.AI_MODEL || 'deepseek-chat',
     modelMedia: process.env.AI_MODEL_MEDIA || 'gemini-2.5-flash',
+    // reasoning_effort per tier (kosong = tidak dikirim). CHEAP default "none": model reasoning seperti
+    // deepseek-v4-flash bisa menghabiskan seluruh max_tokens untuk berpikir sampai jawabannya kosong.
+    reasoning: {
+      smart: process.env.AI_REASONING_SMART ?? '',
+      cheap: process.env.AI_REASONING_CHEAP ?? 'none',
+      media: process.env.AI_REASONING_MEDIA ?? '',
+    },
   },
 
   chat: {
