@@ -264,14 +264,27 @@ function buatDb(lokasiDb) {
   function catatLogHarian(userJid, { tanggal, kategori, ringkasan, data, sumber }) {
     const tgl = tanggal || tanggalHariIniISO();
     const sekarang = new Date().toISOString();
+    const kategoriBersih = String(kategori || 'checkin').toLowerCase().trim();
+    const ringkasanBersih = String(ringkasan || '').trim();
+
+    // Cegah log dobel: laporan yang sama (tanggal + kategori + ringkasan) tidak dicatat dua kali
+    const kembar = db.prepare(`
+      SELECT id FROM log_harian
+      WHERE user_jid = ? AND tanggal = ? AND kategori = ? AND LOWER(TRIM(ringkasan)) = LOWER(?)
+      LIMIT 1
+    `).get(userJid, tgl, kategoriBersih, ringkasanBersih);
+    if (kembar) {
+      return { ...getLogById(kembar.id), duplikat: true };
+    }
+
     const info = db.prepare(`
       INSERT INTO log_harian (user_jid, tanggal, kategori, ringkasan, data_json, sumber, dibuat_pada)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       userJid,
       tgl,
-      String(kategori || 'checkin').toLowerCase().trim(),
-      String(ringkasan || '').trim(),
+      kategoriBersih,
+      ringkasanBersih,
       JSON.stringify(data || {}),
       String(sumber || 'teks').toLowerCase().trim(),
       sekarang,

@@ -311,6 +311,9 @@ function buatEksekutorTools(store) {
     },
 
     async catat_log_harian(args, ctx) {
+      if (!String(args.ringkasan || '').trim()) {
+        return { ok: false, error: 'RINGKASAN_KOSONG: isi `ringkasan` dengan laporan user yang jelas sebelum mencatat.' };
+      }
       const log = store.catatLogHarian(ctx.jid, {
         tanggal: args.tanggal || tanggalHariIniISO(),
         kategori: args.kategori,
@@ -324,6 +327,7 @@ function buatEksekutorTools(store) {
         tanggal: log.tanggal,
         kategori: log.kategori,
         ringkasan: log.ringkasan,
+        ...(log.duplikat ? { duplikat: true, catatan: 'Laporan yang sama sudah tercatat hari itu, jadi tidak dicatat dua kali.' } : {}),
       };
     },
 

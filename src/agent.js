@@ -4,7 +4,18 @@ const { TOOLS_GRILL_ME, TOOLS_ONBOARDING, TOOLS_HARIAN, buatEksekutorTools } = r
 
 const MAX_TOOL_ITERATIONS = 6;
 const TOOL_PENCATAT = new Set(['catat_log_harian', 'simpan_plan_user', 'tambah_jadwal', 'hapus_jadwal', 'perbarui_plan', 'ubah_gaya_bahasa']);
-const POLA_KLAIM_TERCATAT = /\b(?:sudah|udah|telah|berhasil)\s+(?:(?:aku|saya|ku)\s*)?(?:di)?(?:catat|catet|simpan|rekam|kunci|aktifkan)|(?<!nanti\s|akan\s|mau\s)\b(?:aku|saya)\s+(?:catat|catet|simpan)\b|\btercatat\b|\bdicatat\b|\btersimpan\b/i;
+// Klaim "baru saja mencatat" (bukan sekadar membaca data lama seperti "minggu ini kamu tercatat 4x olahraga")
+const POLA_KLAIM_TERCATAT = /\b(?:sudah|udah|dah|telah|berhasil|beres)\s+(?:(?:aku|saya|ku|ke)\s*)?(?:di|ter|ku)?(?:catat|catet|simpan|rekam|kunci|aktifkan)(?:kan|in)?\b|(?<!(?:nanti|akan|mau|bisa|boleh)\s)\b(?:aku|saya)\s+(?:catat|catet|simpan)(?:kan|in)?\b|\bku(?:catat|catet|simpan)\b/i;
+// Tool baca data: kalau dipanggil, kata "tercatat" di balasan merujuk data lama
+const TOOL_BACA_DATA = new Set(['lihat_progres']);
+// Permintaan eksplisit user untuk langsung menyusun rencana (bukan sekadar kata "setuju"/"kunci" biasa)
+const POLA_MINTA_RENCANA = /\b(?:buat(?:kan|in)?|bikin(?:kan|in)?|susun(?:kan|in)?|kasih)\s+(?:aku\s+|saya\s+)?(?:plan|rencana|program|jadwal)(?:nya)?\b|\blangsung\s+(?:aja\s+|saja\s+)?(?:ke\s+)?(?:plan|rencana|program|jadwal|bikin|buat|susun)\b|\bkunci\s+(?:aja\s+|saja\s+)?(?:plan|rencana|jadwal|program)(?:nya)?\b|\bgas\s+(?:jam|mulai)\b/i;
+// Supporter yang mau ikut program sendiri harus mengetik "mulai" sebagai pesan utuh
+const POLA_PERINTAH_MULAI = /^(?:mulai|daftar|ikut(?:an)?(?: program)?|mau ikut(?: program)?)[.!]*$/i;
+
+function normalisasiPerintah(teks) {
+  return String(teks || '').trim().replace(/\s+/g, ' ');
+}
 const POLA_KLAIM_PLAN_TERSIMPAN = /\b(?:rencana(?:nya)?|plan(?:nya)?|jadwal(?:nya)?|program(?:nya)?)\b.{0,40}\b(?:sudah|udah|telah|resmi)\b.{0,25}\b(?:simpan|catat|catet|kunci|aktif|jadwalkan)\b|\b(?:sudah|udah|telah)\s+(?:aku|saya)\s+(?:simpan|catat|catet|kunci|aktifkan)\b/i;
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
 const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
@@ -18,9 +29,9 @@ const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mula
 function tentukanTahapOnboarding(user, history, teksBaru) {
   const p = user.profil || {};
   const teks = String(teksBaru || '');
-  const userMintaLangsung = /\b(setuju|kunci|buatkan\s+(?:plan|rencana|jadwal)|langsung\s+jadwal|gas\s+jam)\b/i.test(teks);
-  if (userMintaLangsung) return 'SUSUN_RENCANA';
-  if (p._sudah_refleksi) return 'SUSUN_RENCANA';
+  // Tahap SUSUN_RENCANA bersifat lengket: sekali masuk, tidak mundur lagi ke Grill Me
+  if (p._sudah_refleksi || p._tahap === 'SUSUN_RENCANA') return 'SUSUN_RENCANA';
+  if (POLA_MINTA_RENCANA.test(teks)) return 'SUSUN_RENCANA';
 
   const intiLengkap = Boolean(p.kesibukan && p.pola_makan_minum_tidur && p.kondisi_fisik_dan_cedera);
   const aspekTambahan = [
@@ -183,10 +194,11 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
     const existingUser = store.getUser(jid);
     if (!existingUser) {
       const didukung = store.getMemberYangDidukung(jid);
-      if (didukung.length > 0 && !/\bmulai\b/i.test(teks)) {
+      if (didukung.length > 0 && !POLA_PERINTAH_MULAI.test(normalisasiPerintah(teks))) {
+        const namaMember = didukung.map((d) => `*${d.member_nama || 'temanmu'}*`).join(', ');
         return [
-          `Halo! Kamu saat ini terdaftar sebagai *Team Hore* untuk ${didukung.map((d) => `*${d.member_nama || 'temanmu'}*`).join(', ')}.`,
-          `Kalau kamu juga mau ikut program pendampingan kesehatan 1-on-1 untuk dirimu sendiri, balas *mulai* ya.`,
+          `Siap, makasih ya udah jadi *Team Hore* yang nemenin ${namaMember} jaga pola hidup sehatnya!`,
+          `Kalau kamu juga mau ikut didampingi buat dirimu sendiri, balas *mulai* aja ya.`,
         ];
       }
     }
@@ -278,20 +290,28 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
 
         // Pengaman anti-klaim palsu untuk mode harian
         const adaPencatatSukses = [...toolSukses].some((n) => TOOL_PENCATAT.has(n));
-        if (!isOnboarding && !adaPencatatSukses && !sudahTegurKlaim && POLA_KLAIM_TERCATAT.test(isi)) {
+        const adaBacaData = [...toolSukses].some((n) => TOOL_BACA_DATA.has(n));
+        if (!isOnboarding && !adaPencatatSukses && !adaBacaData && !sudahTegurKlaim && POLA_KLAIM_TERCATAT.test(isi)) {
           sudahTegurKlaim = true;
           messages.push({
             role: 'user',
             content:
               '[PESAN SISTEM] Kamu barusan menyatakan data sudah dicatat/disimpan, padahal belum ada tool pencatat yang dipanggil di giliran ini. ' +
-              'Jika user memang sudah memberikan data yang jelas, panggil tool yang sesuai SEKARANG. Jika belum jelas, tanyakan detailnya tanpa mengklaim sudah dicatat. Jangan sebut pesan sistem ini.',
+              'Jika user memang baru memberikan data baru yang jelas, panggil tool yang sesuai SEKARANG. ' +
+              'Jika yang kamu maksud adalah data LAMA yang sudah ada di LOG/STATE, JANGAN panggil tool pencatat; tulis ulang jawabanmu dengan jelas bahwa itu catatan sebelumnya. ' +
+              'Jika datanya belum jelas, tanyakan detailnya tanpa mengklaim sudah dicatat. Jangan sebut pesan sistem ini.',
           });
           continue;
         }
 
-        // Tandai refleksi selesai agar giliran berikutnya bisa lanjut ke tahap penyusunan rencana
+        // Tandai refleksi selesai / tahap penyusunan rencana agar tidak mundur lagi ke Grill Me
         if (tahap === 'REFLEKSI') {
           store.updateUser(jid, { profil: { _sudah_refleksi: true } });
+        } else if (tahap === 'SUSUN_RENCANA' && isOnboarding && user.profil?._tahap !== 'SUSUN_RENCANA') {
+          const terkini = store.getUser(jid);
+          if (terkini?.status === 'ONBOARDING') {
+            store.updateUser(jid, { profil: { _tahap: 'SUSUN_RENCANA' } });
+          }
         }
 
         // Simpan ke riwayat percakapan
@@ -306,15 +326,23 @@ function buatAgent({ store, llm, kirimNotifKeJid = null }) {
       for (const tc of pesanAi.tool_calls) {
         const namaTool = tc.function?.name;
         let args = {};
+        let argsRusak = false;
         try {
-          args = JSON.parse(tc.function?.arguments || '{}');
+          const parsed = JSON.parse(tc.function?.arguments || '{}');
+          args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
         } catch {
-          args = {};
+          argsRusak = true;
         }
 
         const handler = eksekutorTools[namaTool];
         let hasil;
-        if (!handler) {
+        if (argsRusak) {
+          // Jangan jalankan tool dengan argumen kosong (bisa menyimpan data sampah); minta AI mengulang
+          hasil = {
+            ok: false,
+            error: `ARGUMEN_TIDAK_VALID: argumen untuk ${namaTool} bukan JSON yang valid (mungkin terpotong). Panggil ulang tool ini dengan argumen JSON lengkap.`,
+          };
+        } else if (!handler) {
           hasil = { ok: false, error: `Tool ${namaTool} tidak tersedia di mode ini.` };
         } else {
           try {
