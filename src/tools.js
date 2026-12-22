@@ -589,7 +589,9 @@ function buatEksekutorTools(store) {
         return {
           ok: false,
           error:
-            'BELUM_SCREENING_FISIK: Kamu belum menggali kondisi fisik, riwayat cedera (kaki, lutut, pinggang, bahu), atau riwayat keluhan/penyakit user. Tanyakan dulu dengan santai supaya saran olahraganya benar-benar aman sebelum menyimpan rencana.',
+            'BELUM_SCREENING_FISIK: kondisi fisik user belum tersimpan. Kalau user SUDAH menceritakannya di obrolan (cedera, nyeri, tensi/gula, penyakit, atau bilang tidak ada keluhan), ' +
+            'isi argumen `kondisi_fisik_dan_cedera` dengan ringkasan itu lalu panggil ulang `simpan_plan_user` sekarang tanpa bertanya lagi. ' +
+            'Kalau memang belum pernah dibahas, tanyakan dulu dengan santai soal riwayat cedera (kaki, lutut, pinggang, bahu) atau keluhan/penyakit supaya sarannya aman.',
         };
       }
 

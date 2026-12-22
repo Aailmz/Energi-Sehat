@@ -71,6 +71,21 @@ const POLA_KLAIM_PLAN_TERSIMPAN = /\b(?:rencana(?:nya)?|plan(?:nya)?|jadwal(?:ny
 // Janji akan mengingatkan ("nanti aku ingetin pas jamnya") = klaim pengingat aktif, padahal bisa saja belum tersimpan
 const POLA_JANJI_INGATKAN =
   /\b(?:nanti|ntar|besok|siap)\s+(?:aku|saya|ku)\s*(?:yang\s+)?(?:ingetin|ingatin|ingatkan|ingetkan|kabarin|colek)\b|\b(?:aku|saya)\s+(?:bakal|akan)\s+(?:ingetin|ingatin|ingatkan|ingetkan)\b/i;
+// Menarasikan aksi tanpa memanggil tool: "aku siapin pengingatnya ya", "tunggu sebentar, aku simpan dulu jadwalnya"
+const POLA_NIAT_SIMPAN =
+  /\b(?:aku|saya|ku)\s+(?:(?:mau|akan|bakal|coba|langsung)\s+)?(?:siapin|siapkan|set|setting|pasang|pasangin|atur|aturin|simpan|simpen|catat|catet|kunci|aktifin|aktifkan|buatin|bikinin|jadwalin|jadwalkan)(?:in|kan)?\b(?:\s+\S+){0,3}?\s+(?:pengingat|jadwal|rencana|plan|reminder)|\btunggu\s+(?:sebentar|bentar)\b.{0,40}\b(?:simpan|simpen|catat|catet|set|siapin|pasang)/i;
+/**
+ * True kalau ada kalimat pernyataan (bukan pertanyaan) yang cocok dengan salah satu pola klaim.
+ * "Mau aku pasangin pengingat jam berapa?" adalah tawaran, bukan klaim.
+ */
+function adaKlaim(isi, daftarPola) {
+  return String(isi || '')
+    .split(/(?<=[.!?\n])/)
+    .map((k) => k.trim())
+    .filter((k) => k && !k.endsWith('?'))
+    .some((k) => daftarPola.some((p) => p.test(k)));
+}
+
 const POLA_MINTA_INGATKAN = /\b(?:ingetin|ingatin|ingatkan|ingetkan|reminder|pengingat|alarm)\b/i;
 const TOOL_JADWAL = new Set(['tambah_jadwal', 'hapus_jadwal', 'simpan_plan_user']);
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
@@ -417,7 +432,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
    * Mengembalikan pesan teguran (role user) atau null.
    */
   function cekKlaimPalsu({ isi, tahap, toolSukses, teksUser = '' }) {
-    const klaimRencana = POLA_KLAIM_PLAN_TERSIMPAN.test(isi) || POLA_JANJI_INGATKAN.test(isi);
+    const klaimRencana = adaKlaim(isi, [POLA_KLAIM_PLAN_TERSIMPAN, POLA_JANJI_INGATKAN, POLA_NIAT_SIMPAN]);
     if (tahap === 'SUSUN_RENCANA' && !toolSukses.has('simpan_plan_user') && klaimRencana) {
       return (
         '[PESAN SISTEM] Kamu barusan menyatakan rencana/jadwal sudah disimpan atau menjanjikan akan mengingatkan, padahal tool `simpan_plan_user` BELUM berhasil dipanggil di giliran ini, jadi pengingatnya BELUM aktif. ' +
@@ -427,7 +442,8 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
     }
     if (tahap !== 'HARIAN') return null;
     const jadwalBerubah = [...toolSukses].some((n) => TOOL_JADWAL.has(n));
-    if (!jadwalBerubah && POLA_MINTA_INGATKAN.test(teksUser) && POLA_JANJI_INGATKAN.test(isi)) {
+    const janji = adaKlaim(isi, [POLA_JANJI_INGATKAN, POLA_NIAT_SIMPAN]);
+    if (!jadwalBerubah && POLA_MINTA_INGATKAN.test(teksUser) && janji) {
       return (
         '[PESAN SISTEM] User minta diingatkan dan kamu menjanjikan akan mengingatkan, padahal belum ada jadwal yang ditambahkan di giliran ini. ' +
         'Jika ini jam/rutinitas baru, panggil `tambah_jadwal` SEKARANG. Jika jadwal itu SUDAH ADA di JADWAL PENGINGAT AKTIF, tidak perlu tool; tulis ulang dengan jelas bahwa pengingat itu memang sudah terpasang. Jangan sebut pesan sistem ini.'
