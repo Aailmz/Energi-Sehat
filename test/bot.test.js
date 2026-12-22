@@ -1048,7 +1048,7 @@ function llmTakBolehDipanggil() {
   };
 }
 
-test('db: migrasi v1 -> v3 menambah kolom jeda & penanda sapaan tanpa menghilangkan data, plus cadangan sebelum migrasi', () => {
+test('db: migrasi v1 -> v4 menambah kolom jeda & penanda sapaan tanpa menghilangkan data, plus cadangan sebelum migrasi', () => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
@@ -1060,7 +1060,7 @@ test('db: migrasi v1 -> v3 menambah kolom jeda & penanda sapaan tanpa menghilang
     // Bentuk DB lama: skema v1 tanpa kolom tambahan
     buatDb(lokasi).close();
     const mentah = new Database(lokasi);
-    for (const kolom of ['jeda_sampai', 'terakhir_sapa_kendor', 'terakhir_sapa_onboarding']) {
+    for (const kolom of ['jeda_sampai', 'terakhir_sapa_kendor', 'terakhir_sapa_onboarding', 'jeda_mulai']) {
       mentah.exec(`ALTER TABLE users DROP COLUMN ${kolom}`);
     }
     mentah.pragma('user_version = 1');
@@ -1070,13 +1070,13 @@ test('db: migrasi v1 -> v3 menambah kolom jeda & penanda sapaan tanpa menghilang
     mentah.close();
 
     const store = buatDb(lokasi);
-    assert.equal(store.db.pragma('user_version', { simple: true }), 3);
+    assert.equal(store.db.pragma('user_version', { simple: true }), 4);
     const kolomUsers = store.db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
-    for (const kolom of ['jeda_sampai', 'terakhir_sapa_kendor', 'terakhir_sapa_onboarding']) {
+    for (const kolom of ['jeda_sampai', 'terakhir_sapa_kendor', 'terakhir_sapa_onboarding', 'jeda_mulai']) {
       assert.ok(kolomUsers.includes(kolom), kolom);
     }
     assert.equal(store.getUser('lama@s.whatsapp.net').nama, 'Lama');
-    assert.ok(fs.readdirSync(path.join(folder, 'backups')).some((f) => f.startsWith('sebelum-migrasi-v3')));
+    assert.ok(fs.readdirSync(path.join(folder, 'backups')).some((f) => f.startsWith('sebelum-migrasi-v4')));
     store.close();
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
@@ -1812,5 +1812,110 @@ test('agent: AI yang cuma menarasikan "aku siapin pengingatnya ya" ditegur, tapi
   const llm2 = llmBerurutan(['Jalan pagi 15 menit cocok banget buat Rina. Mau aku pasangin pengingat jam berapa?']);
   await buatAgent({ store, llm: llm2 }).prosesPesan({ jid: jid2, teks: 'boleh juga tuh' });
   assert.equal(llm2.panggilan.length, 1); // pertanyaan/tawaran bukan klaim
+  store.close();
+});
+
+test('tools: jeda bisa dijadwalkan mulai nanti ("minggu depan cuti seminggu"), pengingat tetap jalan sampai hari mulai', async () => {
+  const { buatEksekutorTools } = require('../src/tools');
+  const { buatPromptHarian } = require('../src/prompts');
+  const { sedangJeda, jedaTerjadwal } = require('../src/db');
+  const { tanggalISO, tanggalMundurISO } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const tools = buatEksekutorTools(store);
+  const jid = '628905@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', status: 'AKTIF' });
+  store.tambahJadwalUser(jid, { nama_rutinitas: 'Jalan siang', hari_pola: 'setiap_hari', jam_wib: '12:30' });
+
+  const mulai = tanggalMundurISO(-6);
+  const hasil = await tools.jeda_pendampingan({ mulai_tanggal: mulai, jumlah_hari: 7 }, { jid });
+  assert.equal(hasil.ok, true);
+  assert.equal(hasil.jeda_mulai, mulai);
+  assert.equal(hasil.jeda_sampai, tanggalMundurISO(-12));
+  assert.match(hasil.catatan, /pengingat tetap jalan/);
+
+  const user = store.getUser(jid);
+  assert.equal(sedangJeda(user), false);
+  assert.equal(jedaTerjadwal(user), true);
+  assert.equal(sedangJeda(user, mulai), true);
+  assert.equal(sedangJeda(user, tanggalMundurISO(-13)), false);
+  assert.match(buatPromptHarian(user, [], [], [], { catatOtomatis: true }), /JEDA TERJADWAL mulai/);
+
+  // Scheduler: hari ini masih dikirim, di tengah masa jeda tidak
+  const { scheduler } = buatSchedulerUji(store, llmPencatat('Halo Dimas, waktunya jalan siang.'));
+  const siang = (tgl) => new Date(`${tgl}T12:30:00+07:00`);
+  store.db.prepare('UPDATE jadwal_user SET terakhir_terkirim = NULL').run();
+  assert.equal(await scheduler.jalankanCekPengingat(siang(tanggalISO(new Date()))), 1);
+  assert.equal(await scheduler.jalankanCekPengingat(siang(tanggalMundurISO(-8))), 0);
+
+  // Tanggal mulai di masa lalu atau sampai sebelum mulai ditolak
+  assert.equal((await tools.jeda_pendampingan({ mulai_tanggal: '2020-01-01' }, { jid })).ok, false);
+  assert.equal((await tools.jeda_pendampingan({ mulai_tanggal: mulai, sampai_tanggal: tanggalMundurISO(-1) }, { jid })).ok, false);
+
+  // "lanjut" membatalkan jeda yang sudah dijadwalkan
+  const batal = await tools.lanjutkan_pendampingan({}, { jid });
+  assert.equal(batal.jumlah_jadwal_aktif, 1);
+  assert.equal(jedaTerjadwal(store.getUser(jid)), false);
+  store.close();
+});
+
+test('profil: nama disimpan tanpa sapaan walau AI mengirim "Mas Dimas"', async () => {
+  const { buatEksekutorTools, terapkanUpdateProfil } = require('../src/tools');
+  const store = buatDb(':memory:');
+  const tools = buatEksekutorTools(store);
+  const jid = '628906@s.whatsapp.net';
+  terapkanUpdateProfil(store, jid, { nama: 'Mas Dimas', panggilan: 'Mas Dimas' });
+  assert.equal(store.getUser(jid).nama, 'Dimas');
+  await tools.simpan_plan_user(
+    { nama: 'Bu Rina', jenis_kelamin: 'P', kondisi_fisik_dan_cedera: 'aman', ringkasan_plan: 'x', daftar_jadwal: [] },
+    { jid },
+  );
+  assert.equal(store.getUser(jid).nama, 'Rina');
+  await tools.simpan_profil_sementara({ nama: 'Kak' }, { jid }); // sapaan saja bukan nama
+  assert.equal(store.getUser(jid).nama, 'Rina');
+  store.close();
+});
+
+test('waktu: tebak tanggal mulai jeda dari ucapan user, tanpa salah tangkap tanggal akhir', () => {
+  const { tebakTanggalMulaiDariTeks, patokanTanggal } = require('../src/waktu');
+  const selasa = '2026-12-22';
+  const kasus = {
+    'minggu depan aku cuti mudik seminggu, jeda dulu ya': '2026-12-28',
+    'besok aku opname, jeda 3 hari': '2026-12-23',
+    'mulai besok jeda ya': '2026-12-23',
+    'lusa berangkat': '2026-12-24',
+    'mulai jumat aku libur': '2026-12-25',
+    'tanggal 28 aku cuti': '2026-12-28',
+    'tanggal 5 aku cuti': '2027-01-05',
+    'bulan depan puasa': '2027-01-01',
+    'jeda dulu sampai minggu depan': null,
+    'jeda sampai tanggal 28': null,
+    'jeda dulu ya, besok aku kabarin': null,
+    'jeda dulu, minggu depan aku mulai lagi': null,
+    'mulai jumat aku aktif lagi': null,
+    'jeda dulu ya lagi sakit': null,
+    'seminggu ini sibuk, jeda dulu': null,
+  };
+  for (const [teks, harapan] of Object.entries(kasus)) {
+    assert.equal(tebakTanggalMulaiDariTeks(teks, selasa), harapan, teks);
+  }
+  assert.equal(patokanTanggal(selasa), 'besok 2026-12-23, lusa 2026-12-24, Senin depan (awal minggu depan) 2026-12-28');
+});
+
+test('tools: jeda memakai tanggal mulai dari ucapan user kalau AI lupa mengisi mulai_tanggal', async () => {
+  const { buatEksekutorTools } = require('../src/tools');
+  const { buatPromptHarian } = require('../src/prompts');
+  const { tebakTanggalMulaiDariTeks } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const tools = buatEksekutorTools(store);
+  const jid = '628907@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Dimas', status: 'AKTIF' });
+  const teksUser = 'minggu depan aku cuti mudik seminggu, jeda dulu ya';
+  const hasil = await tools.jeda_pendampingan({ jumlah_hari: 7 }, { jid, teksUser });
+  assert.equal(hasil.jeda_mulai, tebakTanggalMulaiDariTeks(teksUser));
+  assert.match(hasil.catatan, /diisi otomatis/);
+  // mulai_tanggal dari AI tetap dihormati
+  const tegas = await tools.jeda_pendampingan({ mulai_tanggal: hasil.jeda_sampai, jumlah_hari: 1 }, { jid, teksUser });
+  assert.equal(tegas.jeda_mulai, hasil.jeda_sampai);
+  assert.match(buatPromptHarian(store.getUser(jid), [], [], [], {}), /PATOKAN TANGGAL: besok \d{4}-\d{2}-\d{2}, lusa/);
   store.close();
 });
