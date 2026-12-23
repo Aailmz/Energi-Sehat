@@ -48,11 +48,16 @@ function buatClientAi(aiConfig = config.ai, { client: clientKustom = null } = {}
     }
   }
 
+  // Emoji terdiri dari dua kode; kalau teks terpotong tepat di tengahnya, gateway menolak seluruh permintaan (400)
+  function tanpaEmojiTerpotong(pesan) {
+    return typeof pesan?.content === 'string' ? { ...pesan, content: pesan.content.replace(/\p{Surrogate}/gu, '') } : pesan;
+  }
+
   async function panggilChat({ tier = 'cheap', messages, tools, temperature = 0.6, maxTokens = 1600 }) {
     const model = pilihModel(tier);
     const payload = {
       model,
-      messages,
+      messages: messages.map(tanpaEmojiTerpotong),
       max_tokens: maxTokens,
     };
 
