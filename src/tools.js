@@ -8,37 +8,16 @@ const {
   tebakZonaDariDomisili,
   zonaUser,
   tebakTanggalMulaiDariTeks,
-  tanggalISO,
-  hariLokal,
-  cocokHari,
-  formatTanggalTampil,
+  pengingatBerikutnya,
 } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { buatKartuRencana } = require('./kartu');
 const { CONTOH_TEAM_HORE, ARAHAN_TEAM_HORE } = require('./prompts');
 const { buatTeksInfoKomunitas } = require('./komunitas');
 
-const SATU_HARI_MS = 24 * 60 * 60 * 1000;
-
-/**
- * Kapan pengingat berikutnya benar-benar datang. Dihitung di sini karena AI sering salah menebak harinya
- * (misal bilang "mulai Senin" padahal jadwal terdekatnya Jumat).
- */
 function catatanPengingatPertama(jadwals, zona, sekarang = new Date()) {
-  for (let i = 0; i <= 7; i++) {
-    const hari = new Date(sekarang.getTime() + i * SATU_HARI_MS);
-    const tanggal = tanggalISO(hari, zona);
-    const jam = (jadwals || [])
-      .filter((j) => cocokHari(j.hari_pola, hariLokal(hari, zona)) && j.terakhir_terkirim !== tanggal)
-      .map((j) => j.jam_wib)
-      .sort()[0];
-    if (jam) {
-      const sebutan = ['hari ini', 'besok', 'lusa'][i];
-      const namaHari = hariLokal(hari, zona);
-      return `Pengingat pertama datang ${namaHari[0].toUpperCase()}${namaHari.slice(1)}, ${formatTanggalTampil(tanggal)} jam ${jam}${sebutan ? ` (${sebutan})` : ''}. Kalau menyebut kapan mulainya, pakai persis tanggal itu, jangan menghitung sendiri. `;
-    }
-  }
-  return '';
+  const kapan = pengingatBerikutnya(jadwals, zona, sekarang);
+  return kapan ? `Pengingat pertama datang ${kapan}. Kalau menyebut kapan mulainya, pakai persis tanggal itu, jangan menghitung sendiri. ` : '';
 }
 
 /**
@@ -334,6 +313,7 @@ const TOOLS_ONBOARDING = [
           'Jangan menambah check-in, evaluasi, atau jadwal lain yang tidak pernah dibahas. ' +
           'Kalau user minta langsung dibuatkan tanpa menyebut jam, pakai satu jam yang paling masuk akal dari obrolan dan sebutkan di balasan bahwa jamnya bisa diganti.',
       },
+      tanpa_pengingat: { type: 'boolean', description: 'true HANYA kalau user jelas menolak diingatkan, sehingga daftar_jadwal memang kosong.' },
     },
     ['ringkasan_plan', 'detail_program', 'daftar_jadwal'],
   ),
@@ -712,6 +692,17 @@ function buatEksekutorTools(store) {
         };
       }
 
+      // Gate 4: tanpa jadwal, pengingat yang dijanjikan ke user tidak akan pernah datang
+      const jumlahJadwal = Array.isArray(args.daftar_jadwal) ? args.daftar_jadwal.length : 0;
+      if (jumlahJadwal === 0 && args.tanpa_pengingat !== true) {
+        return {
+          ok: false,
+          error:
+            'JADWAL_KOSONG: `daftar_jadwal` belum diisi, jadi pengingatnya tidak akan jalan. Kalau user sudah menyebut jam dan harinya, isi `daftar_jadwal` lalu panggil ulang simpan_plan_user sekarang. ' +
+            'Kalau belum pernah dibahas, tanyakan dulu enaknya diingetin jam berapa dan hari apa. Isi `tanpa_pengingat: true` HANYA kalau user jelas bilang tidak mau diingatkan.',
+        };
+      }
+
       const planBaru = {
         ringkasan_plan: args.ringkasan_plan,
         detail_program: args.detail_program || args.detail_latihan || null,
@@ -751,7 +742,7 @@ function buatEksekutorTools(store) {
         jadwal: jadwals.map((j) => ({ id: j.id, jam_wib: j.jam_wib, hari_pola: j.hari_pola, nama_rutinitas: j.nama_rutinitas })),
         catatan:
           catatanJadwalLewat(jadwals, zonaUser(userBaru)) +
-          catatanPengingatPertama(jadwals, zonaUser(userBaru)) +
+          (jadwals.length ? catatanPengingatPertama(jadwals, zonaUser(userBaru)) : 'User memilih tanpa pengingat, jadi jangan menjanjikan akan mengingatkan. ') +
           'Kartu rencana singkat (fokus, jadwal pengingat, Plan B) otomatis terkirim tepat SEBELUM balasanmu, jadi jangan ulang isinya. ' +
           `Balasanmu 2 paragraf pendek: (1) konfirmasi hangat plus kapan pengingat pertamanya; (2) soal Team Hore. ${ARAHAN_TEAM_HORE} ` +
           (didukung.length ? `User ini sendiri Team Hore-nya ${didukung.join(' dan ')}, jadi sarankan ${didukung[0]} sebagai orang pertama yang dia ajak, biar saling jaga. ` : '') +

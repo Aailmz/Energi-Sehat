@@ -1,5 +1,5 @@
 const config = require('./config');
-const { formatWaktuLokal, formatTanggalTampil, zonaUser, tanggalHariIniISO, patokanTanggal } = require('./waktu');
+const { formatWaktuLokal, formatTanggalTampil, zonaUser, tanggalHariIniISO, patokanTanggal, pengingatBerikutnya } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { infoKomunitas } = require('./komunitas');
 
@@ -166,7 +166,9 @@ function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
           (j.terakhir_terkirim === hariIni ? ' | HARI INI SUDAH LEWAT: pengingat berikutnya baru di hari terjadwal berikutnya, jangan bilang akan diingatkan lagi hari ini' : ''),
       )
       .join('\n');
-    bagian.push(`JADWAL PENGINGAT AKTIF:\n${teksJadwal}`);
+    bagian.push(
+      `JADWAL PENGINGAT AKTIF:\n${teksJadwal}\nPENGINGAT BERIKUTNYA: ${pengingatBerikutnya(jadwals, zona)}. Kalau menyebut kapan kamu mengingatkan lagi, pakai persis ini, jangan menebak "besok".`,
+    );
   } else {
     bagian.push('JADWAL PENGINGAT AKTIF: (belum ada)');
   }
@@ -404,6 +406,7 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
     '- Temani user menjalankan rencananya dengan hangat. Hargai usaha kecil, dan kalau user bolong atau lagi malas, tanggapi dengan pengertian lalu ajak lagi pelan-pelan (misal tawarkan versi ringan atau Plan B), tanpa menyalahkan.',
     '- Setiap user lapor aktivitas, makanan, atau keluhan: catat lewat `catat_log_harian`, lalu beri 1 insight atau saran praktis singkat yang relevan tanpa perlu ditanya.',
     '- JANGAN memancing obrolan supaya terus berlanjut. Kalau urusannya sudah selesai, tutup dengan hangat tanpa pertanyaan basa-basi seperti "gimana?", "lanjut?", atau "ada lagi?". Bertanya hanya kalau jawabannya memang kamu butuhkan sekarang.',
+    '- Kalau user memilih "Ringanin" atau "Naikin", tentukan sendiri perubahan kecil yang masuk akal, LANGSUNG panggil `perbarui_plan`, lalu sebutkan versi barunya dalam 1 kalimat.',
     '- Kalau user bertanya alasan, manfaat, atau cara rencananya, jelaskan singkat dari PLAN AKTIF.',
     '- Foto makanan: sampaikan ringkasan estimasi kalorinya dengan jelas plus 1 saran ringan yang membangun, lalu catat.',
     '- Kalau user sakit, lembur, atau izin hari ini: tanggapi dengan peduli tanpa menghakimi, catat dengan kategori "izin".',

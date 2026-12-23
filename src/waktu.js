@@ -344,7 +344,29 @@ function patokanTanggal(hariIni = tanggalHariIniISO()) {
   return `besok ${geserTanggal(hariIni, 1)}, lusa ${geserTanggal(hariIni, 2)}, Senin depan (awal minggu depan) ${geserTanggal(hariIni, 7 - urutan)}`;
 }
 
+/**
+ * Kapan pengingat berikutnya benar-benar datang, misal "Jumat, 25 Des jam 06:00 (lusa)". Dihitung di kode karena AI
+ * sering salah menebak harinya. Teks kosong kalau tidak ada jadwal.
+ */
+function pengingatBerikutnya(jadwals, zona = 'WIB', sekarang = new Date()) {
+  for (let i = 0; i <= 7; i++) {
+    const hari = new Date(sekarang.getTime() + i * 24 * 60 * 60 * 1000);
+    const tanggal = tanggalISO(hari, zona);
+    const namaHari = hariLokal(hari, zona);
+    const jam = (jadwals || [])
+      .filter((j) => cocokHari(j.hari_pola, namaHari) && j.terakhir_terkirim !== tanggal)
+      .map((j) => j.jam_wib)
+      .sort()[0];
+    if (jam) {
+      const sebutan = ['hari ini', 'besok', 'lusa'][i];
+      return `${namaHari[0].toUpperCase()}${namaHari.slice(1)}, ${formatTanggalTampil(tanggal)} jam ${jam}${sebutan ? ` (${sebutan})` : ''}`;
+    }
+  }
+  return '';
+}
+
 module.exports = {
+  pengingatBerikutnya,
   ZONA_WAKTU,
   ZONA_INDONESIA,
   DAFTAR_ZONA,

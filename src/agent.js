@@ -99,6 +99,8 @@ function adaKlaim(isi, daftarPola) {
     .some((k) => daftarPola.some((p) => p.test(k)));
 }
 
+const adaPertanyaan = (isi) => /\?/.test(String(isi || ''));
+
 const POLA_MINTA_INGATKAN = /\b(?:ingetin|ingatin|ingatkan|ingetkan|reminder|pengingat|alarm)\b/i;
 const TOOL_JADWAL = new Set(['tambah_jadwal', 'hapus_jadwal', 'simpan_plan_user']);
 // User membahas jeda/lanjut pendampingan ("jeda dulu ya", "maksudku jedanya mulai minggu depan", "udah balik, lanjut")
@@ -113,6 +115,8 @@ const POLA_MINTA_KOREKSI = /\b(?:salah|bukan|maksud(?:ku|nya)?|ralat|koreksi|kel
 // Balasan yang menyatakan data sudah dibetulkan ("oke, aku benerin jadi 20 menit ya", "udah aku ubah")
 const POLA_KLAIM_KOREKSI =
   /\b(?:udah|sudah|aku|saya)\s+(?:aku\s+|ku)?(?:benerin|betulin|perbaiki|perbaikin|koreksi|ubah|ubahin|ganti|gantiin|revisi|ralat|update|edit)\b|\b(?:udah|sudah|berhasil)\s+(?:di|ke)?(?:benerin|betulin|perbaiki|koreksi|ubah|ganti|revisi|update|edit)\b/i;
+// Pilihan dari evaluasi mingguan: rencananya harus benar-benar diubah, bukan cuma dijanjikan
+const POLA_PILIH_UBAH_RENCANA = /^\d\. (?:ringanin|naikin)\b/i;
 const POLA_BERHENTI_HORE = /^\s*berhenti\s+(?:jadi\s+)?team\s+hore\s*[.!]*\s*$/i;
 const POLA_STOP_RINGKAS =
   /^(?:stop|berhenti|unsubscribe|udahan|jangan (?:kirim|chat|hubungi|kabarin|wa)(?: (?:aku|saya|pesan))?(?: lagi)?)(?: (?:aja|dong|ya|deh|dulu|lagi|kak|min))*[.!]*$/i;
@@ -570,6 +574,12 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
       return (
         '[PESAN SISTEM] Kamu menyebut pesan undangan Team Hore seolah sudah ada, padahal tool `buat_undangan_team_hore` belum dipanggil di giliran ini, jadi undangannya TIDAK terkirim. ' +
         'Kalau user mau mengundang, panggil tool itu SEKARANG. Kalau tidak, tulis ulang jawabanmu tanpa menyebut undangannya sudah ada. Jangan sebut pesan sistem ini.'
+      );
+    }
+    if (POLA_PILIH_UBAH_RENCANA.test(teksUser) && !toolSukses.has('perbarui_plan') && !adaPertanyaan(isi)) {
+      return (
+        '[PESAN SISTEM] User memilih rencananya diubah, tapi `perbarui_plan` belum dipanggil, jadi rencananya BELUM berubah. ' +
+        'Panggil `perbarui_plan` SEKARANG dengan versi barunya, lalu sebutkan perubahannya singkat. Jangan sebut pesan sistem ini.'
       );
     }
     const jadwalBerubah = [...toolSukses].some((n) => TOOL_JADWAL.has(n));
