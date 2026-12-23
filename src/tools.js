@@ -8,10 +8,37 @@ const {
   tebakZonaDariDomisili,
   zonaUser,
   tebakTanggalMulaiDariTeks,
+  tanggalISO,
+  hariLokal,
+  cocokHari,
+  formatTanggalTampil,
 } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { buatKartuRencana } = require('./kartu');
 const { CONTOH_TEAM_HORE } = require('./prompts');
+
+const SATU_HARI_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Kapan pengingat berikutnya benar-benar datang. Dihitung di sini karena AI sering salah menebak harinya
+ * (misal bilang "mulai Senin" padahal jadwal terdekatnya Jumat).
+ */
+function catatanPengingatPertama(jadwals, zona, sekarang = new Date()) {
+  for (let i = 0; i <= 7; i++) {
+    const hari = new Date(sekarang.getTime() + i * SATU_HARI_MS);
+    const tanggal = tanggalISO(hari, zona);
+    const jam = (jadwals || [])
+      .filter((j) => cocokHari(j.hari_pola, hariLokal(hari, zona)) && j.terakhir_terkirim !== tanggal)
+      .map((j) => j.jam_wib)
+      .sort()[0];
+    if (jam) {
+      const sebutan = ['hari ini', 'besok', 'lusa'][i];
+      const namaHari = hariLokal(hari, zona);
+      return `Pengingat pertama datang ${namaHari[0].toUpperCase()}${namaHari.slice(1)}, ${formatTanggalTampil(tanggal)} jam ${jam}${sebutan ? ` (${sebutan})` : ''}. Kalau menyebut kapan mulainya, pakai persis tanggal itu, jangan menghitung sendiri. `;
+    }
+  }
+  return '';
+}
 
 /**
  * Catatan untuk AI kalau ada jadwal yang jamnya hari ini sudah lewat saat dibuat (baru mulai di hari terjadwal berikutnya),
@@ -679,6 +706,7 @@ function buatEksekutorTools(store) {
         jadwal: jadwals.map((j) => ({ id: j.id, jam_wib: j.jam_wib, hari_pola: j.hari_pola, nama_rutinitas: j.nama_rutinitas })),
         catatan:
           catatanJadwalLewat(jadwals, zonaUser(userBaru)) +
+          catatanPengingatPertama(jadwals, zonaUser(userBaru)) +
           'Kartu ringkasan rencana (fokus, langkah, Plan B, jadwal pengingat) otomatis terkirim tepat SEBELUM balasanmu. ' +
           'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"), lalu tawarkan Team Hore. Kartunya sudah makan 1 bubble, jadi balasanmu maksimal 2 paragraf pendek. ' + CONTOH_TEAM_HORE,
       };
@@ -720,7 +748,8 @@ function buatEksekutorTools(store) {
     async tambah_jadwal(args, ctx) {
       try {
         const j = store.tambahJadwalUser(ctx.jid, args);
-        const catatan = catatanJadwalLewat([j], zonaUser(store.getUser(ctx.jid)));
+        const zona = zonaUser(store.getUser(ctx.jid));
+        const catatan = catatanJadwalLewat([j], zona) + catatanPengingatPertama([j], zona);
         return catatan ? { ok: true, jadwal: j, catatan } : { ok: true, jadwal: j };
       } catch (err) {
         return { ok: false, error: err.message };
@@ -850,4 +879,5 @@ module.exports = {
   tambahPeristiwa,
   rakitPerubahanPlan,
   tentukanRentangJeda,
+  catatanPengingatPertama,
 };
