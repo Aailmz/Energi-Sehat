@@ -1,4 +1,5 @@
 const config = require('./config');
+const { bacaPromo } = require('./promo');
 const { buatDb } = require('./db');
 const { buatClientAi } = require('./llm');
 const { buatMediaHandler } = require('./media');
@@ -47,6 +48,7 @@ async function main() {
   console.log(`   SMART : ${config.ai.modelSmart}`);
   console.log(`   CHEAP : ${config.ai.modelCheap}`);
   console.log(`   MEDIA : ${config.ai.modelMedia}`);
+  console.log(`   Promo : ${bacaPromo() || '(tidak ada)'}`);
 
   await wa.hubungkan();
   const cronTask = scheduler.mulai();

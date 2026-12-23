@@ -123,6 +123,7 @@ const POLA_STOP_RINGKAS =
   /^(?:stop|berhenti|unsubscribe|udahan|jangan (?:kirim|chat|hubungi|kabarin|wa)(?: (?:aku|saya|pesan))?(?: lagi)?)(?: (?:aja|dong|ya|deh|dulu|lagi|kak|min))*[.!]*$/i;
 // Team Hore minta berhenti dikabari dengan kalimat bebas (pengaman kalau AI lupa memanggil tool)
 const POLA_MINTA_BERHENTI = /\b(?:stop|berhenti|unsubscribe|jangan\s+(?:kirim|chat|hubungi|kabarin|wa)|(?:ga|gak|nggak|enggak|tidak)\s+(?:usah|perlu|mau)\s+(?:di)?(?:kirim|chat|hubungi|kabarin|kabari))/i;
+const POLA_STOP_PROMO = /^(?:stop|berhenti|matikan|jangan kirim)(?: (?:kirim|info))* promo(?:nya)?(?: (?:aja|dong|ya|deh|dulu|lagi|kak|min))*[.!]*$/i;
 // "Undangannya ada di bawah" hanya benar kalau tool-nya dipanggil; kalimat tanya/tawaran tidak ikut (lihat adaKlaim)
 const POLA_KLAIM_UNDANGAN = /\bundangan(?:nya)?\b.{0,40}\b(?:di\s*bawah|(?:udah|sudah)\s+(?:aku|saya|siap|ku)|aku\s+(?:kirim|siapin|buatin)|terusin|teruskan)|\b(?:terusin|teruskan)\b.{0,30}\b(?:undangan|pesan|di\s*bawah)/i;
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
@@ -322,7 +323,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
   const catatOtomatis = Boolean(ekstraktor);
   const saringTools = (daftar) => (catatOtomatis ? daftar.filter((t) => !TOOL_PROFIL.has(t.function.name)) : daftar);
 
-  // Pesan bot sejak balasan user terakhir, terbaru dulu (pengingat bisa menyela setelah pertanyaan bernomor)
+  // Pesan bot sejak balasan user terakhir, terbaru dulu (info promo atau pengingat bisa menyela setelah pertanyaan bernomor)
   function pesanBotBelumDibalas(jid) {
     const terbaruDulu = store.getHistory(jid, 6).reverse();
     const batas = terbaruDulu.findIndex((h) => h.role === 'user');
@@ -711,6 +712,13 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
 
     await tungguEkstraksi(jid);
     const user = pastikanUserBaru(jid, namaPengirim);
+
+    if (POLA_STOP_PROMO.test(normalisasiPerintah(teks))) {
+      store.updateUser(jid, { profil: { _tanpa_promo: true } });
+      const balasan = ['Siap, info promonya aku stop ya 👌'];
+      catatGiliran(jid, teks, balasan);
+      return balasan;
+    }
 
     // 3. Team Hore mengetik "mulai": langsung pindah ke program sendiri tanpa mengulang perkenalan
     if (user.status === 'SUPPORTER' && POLA_PERINTAH_MULAI.test(normalisasiPerintah(teks))) {

@@ -414,7 +414,7 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
     '- Kalau user mau mengundang Team Hore, (termasuk menjawab "1. Mau" saat kamu tawari), LANGSUNG panggil `buat_undangan_team_hore` tanpa menanyakan nama atau hubungan orangnya. Tanpa tool itu undangannya TIDAK terkirim. Satu undangan bisa diteruskan ke banyak orang; sarankan lebih dari satu.',
     '- Kalau user bilang laporannya salah atau dobel (misal angka tensi keliru, salah tanggal), koreksi pakai `ubah_log` atau hapus pakai `hapus_log` dengan ID dari LOG. Jangan mencatat ulang sebagai log baru.',
     '- Kalau user minta rehat dari pengingat (sakit, mudik, liburan, sibuk berat), panggil `jeda_pendampingan` tanpa membujuknya untuk tetap lanjut. Kalau dia bilang mau lanjut, panggil `lanjutkan_pendampingan`.',
-    '- Kalau user keberatan sering kamu chat duluan, panggil `atur_pesan_otomatis`. Pengingat rutinitasnya tetap jalan.',
+    '- Kalau user keberatan sering kamu chat duluan atau tidak mau info promo, panggil `atur_pesan_otomatis`. Pengingat rutinitasnya tetap jalan.',
     '- Kalau user mau menghapus semua datanya, minta dia mengetik *hapus data* (nanti ada konfirmasi). Jangan pernah mengaku sudah menghapus data.',
     '- Kalau user bertanya progresnya: panggil `lihat_progres` atau rujuk data di STATE. Jangan mengarang angka.',
     '- Pertanyaan kesehatan di luar rencana tetap dijawab (ikuti aturan kesehatan di bawah).',

@@ -157,6 +157,7 @@ function buatDb(lokasiDb) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_history_jid ON chat_history(jid, id);
+    CREATE INDEX IF NOT EXISTS idx_history_waktu ON chat_history(dibuat_pada);
   `);
 
   // Migrasi aditif: tambahkan kolom baru ke DB lama tanpa menyentuh data yang ada
@@ -604,6 +605,16 @@ function buatDb(lokasiDb) {
     return db.prepare('SELECT MAX(dibuat_pada) AS waktu FROM chat_history WHERE jid = ? AND (? IS NULL OR role = ?)').get(jid, role, role).waktu;
   }
 
+  /**
+   * User yang pesan terakhirnya jatuh di antara dua waktu ISO, artinya obrolannya baru saja selesai.
+   */
+  function listObrolanBaruSelesai(dari, sampai) {
+    return db
+      .prepare("SELECT jid FROM chat_history WHERE role = 'user' AND dibuat_pada >= ? GROUP BY jid HAVING MAX(dibuat_pada) <= ?")
+      .all(dari, sampai)
+      .map((r) => r.jid);
+  }
+
   function resetHistory(jid) {
     db.prepare('DELETE FROM chat_history WHERE jid = ?').run(jid);
   }
@@ -657,6 +668,7 @@ function buatDb(lokasiDb) {
     tambahHistory,
     getHistory,
     getWaktuPesanTerakhir,
+    listObrolanBaruSelesai,
     resetHistory,
     hapusUser,
   };

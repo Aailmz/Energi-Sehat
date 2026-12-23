@@ -24,6 +24,9 @@ const config = {
   // Channel WhatsApp komunitas (kosongkan CHANNEL_URL= di .env untuk mematikan)
   channelUrl: (process.env.CHANNEL_URL ?? 'https://whatsapp.com/channel/0029VbEeIgd8fewlcf9GAH3t').trim(),
 
+  // Promo diisi manual di file teks ini (lihat src/promo.js).
+  filePromo: process.env.FILE_PROMO || path.join(__dirname, '..', 'data', 'promo.txt'),
+
   ai: {
     apiKey: process.env.AI_API_KEY || '',
     baseURL: process.env.AI_BASE_URL || 'https://ai.sumopod.com/v1',

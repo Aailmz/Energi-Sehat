@@ -54,7 +54,7 @@ const TOOL_UNDANGAN = fn(
 
 const TOOL_INFO_KOMUNITAS = fn(
   'kirim_info_energi_sehat',
-  'Kirim teks resmi tentang komunitas Energi Sehat & Elowrie beserta link channel WhatsApp-nya. Panggil saat user ingin tahu soal komunitas, Elowrie, partner, promo, atau channel.',
+  'Kirim teks resmi tentang komunitas Energi Sehat & Elowrie beserta link channel WhatsApp-nya. Panggil saat user ingin tahu soal komunitas, Elowrie, partner, atau channel. Pertanyaan soal promo cukup dijawab langsung tanpa tool ini.',
 );
 
 // Obrolan dengan Team Hore yang belum ikut program
@@ -407,9 +407,10 @@ const TOOLS_HARIAN = [
   ),
   fn(
     'atur_pesan_otomatis',
-    'Nyalakan atau matikan pesan yang kamu kirim duluan. Panggil saat user keberatan sering dichat duluan, atau minta dinyalakan lagi. Pengingat rutinitas tidak terpengaruh (untuk itu pakai jeda_pendampingan atau hapus_jadwal).',
+    'Nyalakan atau matikan pesan yang kamu kirim duluan. Panggil saat user keberatan sering dichat duluan atau tidak mau info promo, atau minta dinyalakan lagi. Pengingat rutinitas tidak terpengaruh (untuk itu pakai jeda_pendampingan atau hapus_jadwal).',
     {
-      ngobrol_duluan: { type: 'boolean', description: 'false = berhenti mengajak ngobrol duluan.' },
+      ngobrol_duluan: { type: 'boolean', description: 'false = berhenti mengajak ngobrol duluan. Isi hanya kalau ini yang diminta.' },
+      info_promo: { type: 'boolean', description: 'false = berhenti mengirim info promo. Isi hanya kalau ini yang diminta.' },
     },
   ),
   fn(
@@ -878,7 +879,8 @@ function buatEksekutorTools(store) {
     async atur_pesan_otomatis(args, ctx) {
       const profil = {};
       if (typeof args.ngobrol_duluan === 'boolean') profil._tanpa_inisiatif = !args.ngobrol_duluan;
-      if (Object.keys(profil).length === 0) return { ok: false, error: 'KOSONG: isi `ngobrol_duluan` sesuai permintaan user.' };
+      if (typeof args.info_promo === 'boolean') profil._tanpa_promo = !args.info_promo;
+      if (Object.keys(profil).length === 0) return { ok: false, error: 'KOSONG: isi `ngobrol_duluan` atau `info_promo` sesuai permintaan user.' };
       store.updateUser(ctx.jid, { profil });
       return { ok: true, catatan: 'Sudah diatur. Konfirmasi singkat, dan sebut pengingat rutinitasnya tetap jalan.' };
     },

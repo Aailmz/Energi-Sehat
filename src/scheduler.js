@@ -21,7 +21,9 @@ const {
   buatPromptIngatUndangan,
   buatPromptInisiatif,
 } = require('./prompts');
+const { bacaPromo, buatTeksPromoPenutup } = require('./promo');
 const { pendekkanParagraf } = require('./format');
+const { deteksiTandaBahaya } = require('./keselamatan');
 const { buatTeksChannelMember } = require('./komunitas');
 const { rapikanJawaban } = require('./agent');
 const { sedangJeda } = require('./db');
@@ -38,6 +40,12 @@ const MIN_HARI_RENCANA_UNTUK_REKAP = 4;
 // Undangan Team Hore yang belum menghasilkan siapa pun diingatkan sekali, 3 sampai 14 hari setelah rencana disepakati
 const INGAT_UNDANGAN_MIN_HARI = 3;
 const INGAT_UNDANGAN_MAKS_HARI = 14;
+// Obrolan dianggap selesai kalau user diam 10 menit; ajakan cek status tidak disusulkan kalau sudah lewat 40 menit
+const PROMO_SETELAH_MENIT = 10;
+const PROMO_MAKS_MENIT = 40;
+const JAM_PROMO = ['08:00', '21:00'];
+const POLA_LAGI_SUSAH = /\b(?:sakit|demam|meriang|pusing|nyeri|muntah|diare|rawat inap|opname|berduka|meninggal|sedih|nangis|depresi|stres+|putus asa)\b/i;
+const POLA_GULA_DARAH = /diabet|kencing manis|gula darah/i;
 // Esti baru mengajak ngobrol duluan kalau sudah 3 jam sepi, dan tidak berdekatan dengan pengingat berikutnya
 const INISIATIF_MIN_SEPI_MS = 3 * 60 * 60 * 1000;
 const INISIATIF_JARAK_PENGINGAT_MENIT = 120;
@@ -364,6 +372,39 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
   }
 
   /**
+   * 2e. Obrolan baru saja selesai dan sedang ada promo: ajak cek status WhatsApp, maksimal sekali sehari per orang.
+   */
+  async function jalankanPromoPenutup(sekarang = new Date()) {
+    const menitLalu = (menit) => new Date(sekarang.getTime() - menit * 60 * 1000).toISOString();
+    let terkirim = 0;
+    for (const jid of store.listObrolanBaruSelesai(menitLalu(PROMO_MAKS_MENIT), menitLalu(PROMO_SETELAH_MENIT))) {
+      const user = store.getUser(jid);
+      if (!user) continue;
+      const zona = zonaUser(user);
+      const tgl = tanggalISO(sekarang, zona);
+      const jam = jamMenitLokal(sekarang, zona);
+      const promo = bacaPromo(tgl);
+      const p = user.profil || {};
+      if (!promo || p._tanpa_promo || p._promo_terakhir === tgl || jam < JAM_PROMO[0] || jam > JAM_PROMO[1] || sedangJeda(user, tgl)) continue;
+      // Yang baru menyapa sekali belum kenal; jangan langsung disodori promo
+      if (user.status === 'ONBOARDING' && !p._kontak_terkirim) continue;
+      if (store.getLogRentang(jid, 1, tgl).some((l) => l.kategori === 'izin')) continue;
+      const pesanUser = store.getHistory(jid, 8).filter((h) => h.role === 'user').map((h) => h.content).join('\n');
+      if (POLA_LAGI_SUSAH.test(pesanUser) || deteksiTandaBahaya(pesanUser).length > 0) continue;
+
+      const perluJagaGula = POLA_GULA_DARAH.test(`${p.kondisi_fisik_dan_cedera || ''} ${p.catatan_tambahan || ''}`);
+      try {
+        await kirimKeUser(jid, buatTeksPromoPenutup(promo, { hariIni: tgl, perluJagaGula }));
+        store.updateUser(jid, { profil: { _promo_terakhir: tgl } });
+        terkirim++;
+      } catch (err) {
+        console.error(`❌ Gagal kirim info promo ke ${jid}:`, err.message);
+      }
+    }
+    return terkirim;
+  }
+
+  /**
    * Boleh mengajak ngobrol duluan? Tidak kalau user minta tidak, sedang rehat, baru saja ngobrol, sapaan sebelumnya
    * belum dibalas, atau pengingatnya sebentar lagi datang.
    */
@@ -384,7 +425,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
   }
 
   /**
-   * 2e. Esti mengajak ngobrol duluan saat user sepi, maksimal sekali sehari dan tidak diulang sebelum dibalas.
+   * 2f. Esti mengajak ngobrol duluan saat user sepi, maksimal sekali sehari dan tidak diulang sebelum dibalas.
    */
   async function jalankanInisiatif(sekarang = new Date()) {
     if (!config.chat.jamInisiatif) return 0;
@@ -518,6 +559,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
    */
   async function jalankanPutaran(sekarang = new Date()) {
     await jalankanAman('pengingat', () => jalankanCekPengingat(sekarang));
+    await jalankanAman('promo penutup', () => jalankanPromoPenutup(sekarang));
     await jalankanAman('inisiatif ngobrol', () => jalankanInisiatif(sekarang));
 
     const tgl = tanggalISO(sekarang);
@@ -573,6 +615,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
     jalankanCekKendorTeamHore,
     jalankanSapaOnboarding,
     jalankanIngatUndangan,
+    jalankanPromoPenutup,
     jalankanInisiatif,
     jalankanRekapMingguan,
   };
