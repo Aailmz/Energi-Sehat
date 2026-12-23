@@ -10,13 +10,13 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
 - **Tanda bahaya** (nyeri dada, gejala stroke, sesak berat, pingsan/kejang, perdarahan, keinginan menyakiti diri, tensi atau gula darah ekstrem) dideteksi otomatis. Esti lalu mengutamakan arahan ke IGD atau 119/112.
 
 ## Alur User
-1. **Kenalan.** Sapaan pembuka, tanya panggilan, lalu ngobrol santai soal keseharian, tidur, makan, dan kondisi fisik. Jenis kelamin dan kondisi fisik/cedera wajib diketahui sebelum rencana disimpan.
+1. **Kenalan.** Sapaan pembuka, tanya panggilan, ajakan simpan nomor lewat kartu kontak (sekali), lalu ngobrol santai soal keseharian, tidur, makan, dan kondisi fisik. Jenis kelamin dan kondisi fisik/cedera wajib diketahui sebelum rencana disimpan.
 2. **Refleksi.** Esti merangkum pola hidup user, memberi insight, lalu user memilih fokus yang mau dibenahi duluan.
-3. **Susun rencana.** Esti menjelaskan kenapa, bagaimana caranya, dan Plan B, lalu menyepakati jam pengingat. Setelah disimpan, user langsung menerima **kartu ringkasan rencana** (fokus, langkah, Plan B, kebiasaan pendukung, hal yang perlu diperhatikan, jadwal pengingat).
+3. **Susun rencana.** Esti menjelaskan kenapa, bagaimana caranya, dan Plan B, lalu menyepakati jam pengingat. Setelah disimpan, user langsung menerima **kartu ringkasan rencana** (fokus, langkah, Plan B, kebiasaan pendukung, hal yang perlu diperhatikan, jadwal pengingat), disusul **undangan Team Hore siap terusin**.
 4. **Harian.** User lapor kapan saja. Esti mencatat, memberi 1 insight, dan menyesuaikan rencana bila perlu.
 
 ## Fitur
-- **Model AI bertingkat:** `AI_MODEL_SMART` untuk onboarding & evaluasi mingguan, `AI_MODEL_CHEAP` untuk obrolan harian, pengingat, dan sapaan, serta `AI_MODEL_MEDIA` untuk voice note & foto (estimasi kalori, layar tensi, timbangan).
+- **Model AI bertingkat:** `AI_MODEL_SMART` untuk onboarding, evaluasi mingguan, & obrolan dengan Team Hore, `AI_MODEL_CHEAP` untuk obrolan harian, pengingat, dan sapaan, serta `AI_MODEL_MEDIA` untuk voice note & foto (estimasi kalori, layar tensi, timbangan).
 - **Profil otomatis:** setiap giliran, model hemat mengekstrak info baru di belakang layar (panggilan, kondisi, kebiasaan, domisili, catatan peristiwa). Ada juga `faktor_kesehatan` dinamis (stres, lembur, riwayat keluarga, gula/garam/kafein, dan lain-lain) yang digabung tanpa menghapus faktor lama. Di mode harian, Esti sesekali menggali faktor ini dengan halus.
 - **Catatan harian:** olahraga, makanan, tensi, gula darah, berat badan, rokok, tidur, air, izin. Laporan dobel tidak tercatat dua kali. Catatan yang salah bisa dikoreksi atau dihapus lewat obrolan ("tensi tadi salah, harusnya 130/90").
 - **Pengingat yang sadar konteks:**
@@ -25,7 +25,13 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
   - Jadwal mengikuti **zona waktu user (WIB/WITA/WIT)**, yang ditebak dari domisili atau disebut langsung oleh user.
 - **Jeda & lanjut:** user bisa minta rehat ("jeda dulu seminggu, lagi mudik"). Selama jeda, pengingat, sapaan, rekap, dan kabar ke Team Hore berhenti. Cukup bilang "lanjut" untuk menyalakan lagi.
 - **Sapaan lembut:** member yang mulai sepi disapa sekali per masa sepi, sehari sebelum Team Hore dikabari. User yang berhenti di tengah kenalan disapa sekali saja, dan tidak disapa kalau dia jelas tidak mau lanjut.
-- **Team Hore:** member mengundang kawan/saudara lewat link `wa.me` siap forward. Team Hore menerima update konsistensi mingguan dan kabar kalau member mulai kendor. Angka medis tetap privat.
+- **Team Hore:**
+  - Undangan terkirim otomatis begitu rencana tersimpan dan diarahkan ke minimal 2 orang. Satu link bisa dipakai banyak orang; member tidak ditanya siapa orangnya. Kalau belum ada yang bergabung, member diingatkan sekali setelah 3 hari.
+  - Orang yang bergabung ditanya langsung nama dan hubungannya, dikirimi kartu kontak, lalu ditawari info komunitas dan programnya sendiri. Kalau dia ikut, rencananya nanti juga ditutup dengan undangan Team Hore, dan orang yang dia dukung disarankan jadi yang pertama dikirimi.
+  - Team Hore menerima kabar mingguan dan kabar saat member mulai kendor (maksimal 2 kali per masa sepi). Angka medis dan isi obrolan tetap privat. Balas `stop` untuk berhenti.
+  - Kalau member mengeluarkan seseorang, link lamanya ikut mati dan undangan berikutnya memakai kode baru.
+- **Komunitas & channel:** info resmi Energi Sehat, Elowrie, dan link channel ada di `src/komunitas.js`, dikirim sebagai template. Member menerimanya sekali setelah evaluasi mingguan pertama; Team Hore saat ingin tahu lebih banyak. Esti dilarang mengklaim khasiat produk atau mengarang promo.
+- **Anti-spam:** pengingat dan rekap diistirahatkan kalau user diam lebih dari 7 hari (nyala lagi begitu dia membalas), dan pesan otomatis dikirim dengan jeda acak.
 - **Evaluasi mingguan** setiap Minggu malam. Dilewati untuk rencana yang baru berjalan kurang dari 4 hari. Hari izin tidak dihitung sebagai hari bolong.
 - **Hapus data:** user mengetik `hapus data`, lalu membalas `YA HAPUS` dalam 10 menit. Semua profil, rencana, jadwal, catatan, riwayat obrolan, dan relasi Team Hore terhapus permanen.
 - **Lapisan WhatsApp:** pesan beruntun digabung, satu user diproses berurutan (tidak paralel), mendukung voice note, foto, stiker, dokumen, dan kutipan balasan. Grup dan channel diabaikan.
@@ -35,8 +41,8 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
 | --- | --- |
 | `hapus data` lalu `YA HAPUS` | Hapus semua data permanen (dengan konfirmasi) |
 | `HORE-XXXX-XXXX` | Aktivasi jadi Team Hore dari link undangan |
-| `berhenti team hore` | Berhenti jadi Team Hore |
-| `mulai` | Supporter yang ingin ikut didampingi untuk dirinya sendiri |
+| `stop` atau `berhenti team hore` | Berhenti jadi Team Hore |
+| `mulai` | Team Hore yang ingin ikut didampingi untuk dirinya sendiri |
 
 Selain itu semuanya lewat obrolan biasa, misalnya "geser pengingat jadi jam 7 malam", "jeda dulu 3 hari", "rencananya diringanin dong", atau "pakai bahasa Jawa ya".
 
