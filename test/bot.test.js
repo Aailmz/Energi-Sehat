@@ -694,10 +694,10 @@ test('team hore: supporter yang menyebut kata "mulai" di kalimat tidak ikut terd
   const undangan = store.buatUndanganTeamHore(memberJid, { namaSupporter: 'Siti' });
   store.aktivasiTeamHore(undangan.kode_undangan, supJid, 'Siti');
 
-  const agent = buatAgent({ store, llm: { panggilChat: async () => { throw new Error('tidak boleh panggil LLM'); } } });
+  const agent = buatAgent({ store, llm: { panggilChat: async () => ({ choices: [{ message: { role: 'assistant', content: 'Coba ajak jalan santai bareng yuk.' } }] }) } });
   const balasan = await agent.prosesPesan({ jid: supJid, teks: 'kok dia mulai males ya?' });
-  assert.match(balasan[0], /Team Hore/);
-  assert.equal(store.getUser(supJid), null);
+  assert.match(balasan[0], /jalan santai/);
+  assert.equal(store.getUser(supJid).status, 'SUPPORTER');
 
   const mulai = await agent.prosesPesan({ jid: supJid, teks: 'Mulai!', namaPengirim: 'Siti' });
   assert.ok(mulai.length >= 1);
@@ -968,17 +968,15 @@ test('team hore: aktivasi kode, notif member, tolak diri sendiri, dan berhenti',
     teks: `Halo, saya mau jadi Team Hore untuk Budi (${undangan.kode_undangan})`,
     namaPengirim: 'Siti',
   });
-  assert.match(sukses[0], /Team Hore/);
+  assert.match(sukses.join(' '), /Team Hore/);
+  assert.match(sukses.at(-1), /panggil kamu siapa, dan kamu siapanya \*Budi\*/); // nama & hubungan ditanya ke orangnya
   assert.equal(notifTerkirim.length, 1);
   assert.equal(notifTerkirim[0].jid, memberJid);
-
-  // Supporter chat biasa tidak langsung dipaksa onboarding
-  const chatBiasa = await agent.prosesPesan({ jid: supJid, teks: 'Halo bot' });
-  assert.match(chatBiasa[0], /Team Hore/);
+  assert.equal(store.getUser(supJid).status, 'SUPPORTER');
 
   // Supporter berhenti
   const stop = await agent.prosesPesan({ jid: supJid, teks: 'berhenti team hore' });
-  assert.match(stop[0], /dinonaktifkan/);
+  assert.match(stop[0], /nggak kirim kabar soal \*Budi\* lagi/);
   assert.equal(store.getMemberYangDidukung(supJid).length, 0);
 
   store.close();
@@ -1050,7 +1048,7 @@ function llmTakBolehDipanggil() {
   };
 }
 
-test('db: migrasi v1 -> v4 menambah kolom jeda & penanda sapaan tanpa menghilangkan data, plus cadangan sebelum migrasi', () => {
+test('db: migrasi v1 -> v5 menambah kolom jeda & penanda sapaan tanpa menghilangkan data, plus cadangan sebelum migrasi', () => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
@@ -1072,13 +1070,14 @@ test('db: migrasi v1 -> v4 menambah kolom jeda & penanda sapaan tanpa menghilang
     mentah.close();
 
     const store = buatDb(lokasi);
-    assert.equal(store.db.pragma('user_version', { simple: true }), 4);
+    assert.equal(store.db.pragma('user_version', { simple: true }), 5);
+    assert.ok(store.db.prepare('PRAGMA table_info(team_hore)').all().some((c) => c.name === 'jumlah_alert_kendor'));
     const kolomUsers = store.db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
     for (const kolom of ['jeda_sampai', 'terakhir_sapa_kendor', 'terakhir_sapa_onboarding', 'jeda_mulai']) {
       assert.ok(kolomUsers.includes(kolom), kolom);
     }
     assert.equal(store.getUser('lama@s.whatsapp.net').nama, 'Lama');
-    assert.ok(fs.readdirSync(path.join(folder, 'backups')).some((f) => f.startsWith('sebelum-migrasi-v4')));
+    assert.ok(fs.readdirSync(path.join(folder, 'backups')).some((f) => f.startsWith('sebelum-migrasi-v5')));
     store.close();
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
@@ -1287,8 +1286,9 @@ test('agent: kartu rencana ikut masuk riwayat obrolan supaya AI tahu apa yang su
   };
   const agent = buatAgent({ store, llm });
   const balasan = await agent.prosesPesan({ jid, teks: 'oke setuju' });
-  assert.equal(balasan.length, 2);
+  assert.equal(balasan.length, 3); // kartu rencana, balasan AI, undangan siap terusin
   assert.match(balasan[0], /Rencana Budi/);
+  assert.match(balasan[2], /HORE-BUDI-/);
   const riwayatAi = store.getHistory(jid).filter((h) => h.role === 'assistant').at(-1).content;
   assert.match(riwayatAi, /Rencana Budi[\s\S]*Team Hore/);
   store.close();
@@ -1608,7 +1608,8 @@ test('scheduler: rekap mingguan dilewati untuk rencana yang baru berjalan, dan h
 
   const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat('Evaluasi mingguan kamu...'));
   assert.deepEqual(await scheduler.jalankanRekapMingguan(minggu), { totalMember: 1, totalHore: 0 });
-  assert.deepEqual(terkirim.map((t) => t.jid), [lama]);
+  assert.deepEqual(terkirim.map((t) => t.jid), [lama, lama]);
+  assert.match(terkirim[1].pesan, /whatsapp\.com\/channel/); // channel dipamerkan sekali setelah evaluasi pertama
   store.close();
 });
 
@@ -2011,7 +2012,8 @@ test('agent: kartu rencana ikut dihitung, total balasan tetap maksimal 3 bubble'
   const balasan = await buatAgent({ store, llm }).prosesPesan({ jid, teks: 'oke setuju, kunci aja' });
   assert.equal(balasan.length, 3);
   assert.match(balasan[0], /Rencana Dimas/);
-  assert.match(balasan[2], /Team Hore\?\n\nAtau nanti dulu/);
+  assert.match(balasan[1], /Team Hore\?\n\nAtau nanti dulu/);
+  assert.match(balasan[2], /wa\.me\/|HORE-DIMAS-/); // undangan siap terusin selalu paling akhir
   store.close();
 });
 
@@ -2050,6 +2052,192 @@ test('team hore: contoh calon Team Hore netral, tidak menebak status hubungan us
   assert.equal(hasil.ok, true);
   assert.match(hasil.catatan, /jangan sebut istri, suami, atau pacar/);
   store.close();
+});
+
+// ========== TEAM HORE: SATU UNDANGAN UNTUK BANYAK ORANG & ALUR JADI MEMBER ==========
+
+test('team hore: satu undangan dipakai banyak orang tanpa saling menggeser, klik ulang tidak mengabari member lagi', async () => {
+  const store = buatDb(':memory:');
+  const [member, a, b] = ['628920', '628921', '628922'].map((n) => `${n}@s.whatsapp.net`);
+  store.updateUser(member, { nama: 'Hadi', status: 'AKTIF' });
+  const undangan = store.buatUndanganTeamHore(member);
+  assert.equal(store.buatUndanganTeamHore(member).kode_undangan, undangan.kode_undangan); // link yang sama dipakai terus
+  assert.equal(store.getTeamHoreMember(member).length, 0); // undangan yang belum diklik bukan Team Hore
+
+  const notif = [];
+  const agent = buatAgent({ store, llm: llmTakBolehDipanggil(), kirimNotifKeJid: async (jid, pesan) => notif.push({ jid, pesan }) });
+  const teks = `Halo Esti, aku siap jadi Team Hore-nya Hadi! (${undangan.kode_undangan})`;
+  await agent.prosesPesan({ jid: a, teks, namaPengirim: 'Siti 🔥' });
+  await agent.prosesPesan({ jid: b, teks, namaPengirim: '~Toko Berkah' });
+  assert.deepEqual(store.getTeamHoreMember(member).map((t) => t.supporter_jid).sort(), [a, b]);
+  assert.match(notif[0].pesan, /\*Siti\*/);
+  assert.match(notif[1].pesan, /Satu orang/); // nama toko tidak dipakai sebagai nama orang
+
+  const ulang = await agent.prosesPesan({ jid: a, teks, namaPengirim: 'Siti 🔥' });
+  assert.match(ulang[0], /udah tercatat/);
+  assert.equal(notif.length, 2);
+  store.close();
+});
+
+test('team hore: dikeluarkan member mematikan link lama, berhenti sendiri boleh gabung lagi', () => {
+  const store = buatDb(':memory:');
+  const [member, a, b] = ['628923', '628924', '628925'].map((n) => `${n}@s.whatsapp.net`);
+  store.updateUser(member, { nama: 'Hadi', status: 'AKTIF' });
+  const kode = store.buatUndanganTeamHore(member).kode_undangan;
+
+  const relB = store.aktivasiTeamHore(kode, b, 'Rudi').relasi;
+  assert.equal(store.nonaktifkanTeamHore(relB.id, b), true); // Rudi berhenti sendiri
+  assert.equal(store.aktivasiTeamHore(kode, b, 'Rudi').ok, true);
+
+  const relA = store.aktivasiTeamHore(kode, a, 'Siti').relasi;
+  assert.equal(store.nonaktifkanTeamHore(relA.id, '628999@s.whatsapp.net'), false); // orang lain tidak bisa mengeluarkan
+  assert.equal(store.nonaktifkanTeamHore(relA.id, member), true);
+  assert.deepEqual(store.aktivasiTeamHore(kode, a), { ok: false, alasan: 'SUDAH_NONAKTIF' });
+  assert.deepEqual(store.getTeamHoreMember(member).map((t) => t.supporter_jid), [b]); // yang lain tidak ikut terputus
+  const kodeBaru = store.buatUndanganTeamHore(member).kode_undangan;
+  assert.notEqual(kodeBaru, kode);
+  assert.equal(store.aktivasiTeamHore(kodeBaru, a).ok, true);
+  store.close();
+});
+
+test('team hore: kenalan, kartu kontak, info komunitas, lalu mulai program sendiri tanpa mengulang nama', async () => {
+  const store = buatDb(':memory:');
+  const [member, sup] = ['628926', '628927'].map((n) => `${n}@s.whatsapp.net`);
+  store.updateUser(member, { nama: 'Hadi', status: 'AKTIF' });
+  store.aktivasiTeamHore(store.buatUndanganTeamHore(member).kode_undangan, sup);
+  const llm = llmBerurutan([
+    { tool: 'simpan_data_team_hore', args: { nama: 'Mbak Siti', hubungan: 'adik' } },
+    'Salam kenal, Siti! Mau tahu lebih banyak soal aku dan komunitas ini nggak?',
+    { tool: 'kirim_info_energi_sehat', args: {} },
+    'Kita mulai hari ini yuk, siap?',
+    { tool: 'mulai_program_sendiri', args: {} },
+    'Asik! Apa yang paling pengen dibenahi?',
+  ]);
+  const disimpan = [];
+  const agent = buatAgent({ store, llm, simpanKontak: async (jid, nama) => disimpan.push({ jid, nama }) });
+
+  const kenalan = await agent.prosesPesan({ jid: sup, teks: 'aku Siti, adiknya' });
+  const [relasi] = store.getMemberYangDidukung(sup);
+  assert.equal(relasi.nama_supporter, 'Siti');
+  assert.equal(relasi.hubungan, 'adik');
+  assert.match(kenalan[0], /simpan nomorku/);
+  assert.match(kenalan[1].kontak.nama, /Energi Sehat/);
+  assert.match(kenalan[2], /Salam kenal/);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(disimpan, [{ jid: sup, nama: 'Siti (Energi Sehat)' }]);
+
+  const info = await agent.prosesPesan({ jid: sup, teks: 'boleh, ceritain dong' });
+  assert.match(info[0], /Elowrie[\s\S]*whatsapp\.com\/channel/);
+  assert.equal(info.filter((p) => typeof p !== 'string').length, 0); // kartu kontak hanya sekali
+
+  await agent.prosesPesan({ jid: sup, teks: 'mau dong' });
+  const user = store.getUser(sup);
+  assert.equal(user.status, 'ONBOARDING');
+  assert.equal(user.nama, 'Siti');
+  assert.equal(store.getHistory(sup).length, 2); // giliran sebagai Team Hore tidak dihitung sebagai sesi kenalan
+  assert.equal(store.getMemberYangDidukung(sup).length, 1); // tetap Team Hore-nya Hadi
+  store.close();
+});
+
+test('team hore: "stop" langsung berhenti tanpa AI, dan minta berhenti dengan kalimat bebas tidak lolos tanpa tool', async () => {
+  const store = buatDb(':memory:');
+  const [member, sup] = ['628928', '628929'].map((n) => `${n}@s.whatsapp.net`);
+  store.updateUser(member, { nama: 'Hadi', status: 'AKTIF' });
+  const kode = store.buatUndanganTeamHore(member).kode_undangan;
+  store.aktivasiTeamHore(kode, sup, 'Siti');
+  for (const teks of ['stop', 'berhenti dong', 'jangan kirim lagi ya']) {
+    store.aktivasiTeamHore(kode, sup, 'Siti');
+    const balasan = await buatAgent({ store, llm: llmTakBolehDipanggil() }).prosesPesan({ jid: sup, teks });
+    assert.match(balasan[0], /nggak kirim kabar/);
+    assert.equal(store.getMemberYangDidukung(sup).length, 0, teks);
+  }
+
+  store.aktivasiTeamHore(kode, sup, 'Siti');
+  const llm = llmBerurutan(['Oke, aku nggak kabarin lagi ya.', { tool: 'berhenti_team_hore', args: {} }, 'Siap, makasih ya!']);
+  await buatAgent({ store, llm }).prosesPesan({ jid: sup, teks: 'kayaknya aku nggak usah dikabarin deh, lagi sibuk banget' });
+  assert.equal(store.getMemberYangDidukung(sup).length, 0);
+  store.close();
+});
+
+test('agent: kartu kontak dikirim sekali setelah user membalas sapaan, tapi tidak saat ada tanda bahaya', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628930@s.whatsapp.net';
+  const agent = buatAgent({ store, llm: llmPencatat('Siap, Bang Hadi! Lagi pengen benahi apa?') });
+  await agent.prosesPesan({ jid, teks: 'halo' });
+  const bahaya = await agent.prosesPesan({ jid, teks: 'dada kiriku nyeri banget sampai sesak napas' });
+  assert.ok(bahaya.every((p) => typeof p === 'string'));
+  const kedua = await agent.prosesPesan({ jid, teks: 'Bang Hadi' });
+  assert.equal(kedua.filter((p) => p.kontak).length, 1);
+  assert.equal(kedua.length, 3);
+  const ketiga = await agent.prosesPesan({ jid, teks: 'pengen lari 5K' });
+  assert.equal(ketiga.filter((p) => p.kontak).length, 0);
+  store.close();
+});
+
+test('wa: kartu kontak memakai nomor akun yang tersambung, bukan nomor di .env', () => {
+  const { susunKontenWa } = require('../src/wa');
+  const pesan = { kontak: { nama: 'Esti Energi Sehat', organisasi: 'Energi Sehat', nomor: '620000' } };
+  assert.deepEqual(susunKontenWa('halo'), { text: 'halo' });
+  assert.match(susunKontenWa(pesan, '6281234:7@s.whatsapp.net').contacts.contacts[0].vcard, /waid=6281234:\+6281234/);
+  assert.match(susunKontenWa(pesan, '').contacts.contacts[0].vcard, /waid=620000:/);
+});
+
+test('scheduler: member yang lama diam tidak terus dikirimi, dan Team Hore dikabari maksimal 2 kali per masa sepi', async () => {
+  const { tanggalISO } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const [member, sup] = ['628931', '628932'].map((n) => `${n}@s.whatsapp.net`);
+  const nanti = (hari, jam) => new Date(`${tanggalISO(new Date(Date.now() + hari * SATU_HARI_MS))}T${jam}:00+07:00`);
+  store.updateUser(member, { nama: 'Hadi', status: 'AKTIF', terakhir_interaksi: tanggalISO(nanti(0, '12:00')) });
+  store.gantiSemuaJadwalUser(member, [{ nama_rutinitas: 'Lari', jam_wib: '06:00', hari_pola: 'setiap_hari' }]);
+  store.aktivasiTeamHore(store.buatUndanganTeamHore(member).kode_undangan, sup, 'Siti');
+  const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat('Yuk lari'));
+
+  let pengingat = 0;
+  let kabar = 0;
+  for (let h = 1; h <= 30; h++) {
+    pengingat += await scheduler.jalankanCekPengingat(nanti(h, '06:00'));
+    kabar += await scheduler.jalankanCekKendorTeamHore(nanti(h, '20:30'));
+  }
+  assert.equal(pengingat, 8); // 7 hari pengingat + 1 pamit istirahat
+  assert.match(terkirim.filter((t) => t.jid === member).at(-1).pesan, /istirahatkan dulu/);
+  assert.equal(kabar, 2);
+
+  // Begitu member muncul, pengingat jalan lagi dan hitungan kabar ke Team Hore dimulai ulang
+  store.updateUser(member, { terakhir_interaksi: tanggalISO(nanti(30, '12:00')) });
+  assert.equal(await scheduler.jalankanCekPengingat(nanti(31, '06:00')), 1);
+  assert.equal(await scheduler.jalankanCekKendorTeamHore(nanti(34, '20:30')), 1);
+  store.close();
+});
+
+test('scheduler: undangan yang belum dipakai diingatkan sekali saja, dan tidak kalau sudah punya Team Hore', async () => {
+  const { tanggalISO } = require('../src/waktu');
+  const store = buatDb(':memory:');
+  const [sendiri, punya, sup] = ['628933', '628934', '628935'].map((n) => `${n}@s.whatsapp.net`);
+  const hariIni = new Date();
+  const plan = { ringkasan_plan: 'x', disetujui_pada: tanggalISO(new Date(hariIni.getTime() - 3 * SATU_HARI_MS)) };
+  store.updateUser(sendiri, { nama: 'Hadi', status: 'AKTIF', plan });
+  store.updateUser(punya, { nama: 'Rudi', status: 'AKTIF', plan });
+  store.aktivasiTeamHore(store.buatUndanganTeamHore(punya).kode_undangan, sup, 'Siti');
+  const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat('Terusin undangan di bawah ya.'));
+  assert.equal(await scheduler.jalankanIngatUndangan(hariIni), 1);
+  assert.equal(await scheduler.jalankanIngatUndangan(hariIni), 0);
+  assert.deepEqual(terkirim.map((t) => t.jid), [sendiri, sendiri]);
+  assert.match(terkirim[1].pesan, /HORE-HADI-/);
+  store.close();
+});
+
+test('prompt: Team Hore diarahkan tanpa tanya nama, klaim produk dilarang, dan info internal Elowrie tidak bocor', () => {
+  const { buatPromptOnboarding, buatPromptTeamHore, buatPromptHarian } = require('../src/prompts');
+  const { TOOLS_ONBOARDING, TOOLS_HARIAN } = require('../src/tools');
+  const user = { nama: 'Hadi', status: 'AKTIF', gaya_bahasa: 'santai', profil: {}, plan: {} };
+  assert.match(buatPromptOnboarding(user), /minimal 2 orang terdekat[\s\S]*JANGAN menanyakan nama atau hubungan/);
+  for (const t of [...TOOLS_ONBOARDING, ...TOOLS_HARIAN].filter((x) => x.function.name === 'buat_undangan_team_hore')) {
+    assert.deepEqual(t.function.parameters.properties, {});
+  }
+  for (const p of [buatPromptOnboarding(user), buatPromptTeamHore(user, []), buatPromptHarian(user, [], [], [])]) {
+    assert.match(p, /Jangan menyebut minuman Elowrie rendah kalori/);
+    assert.doesNotMatch(p, /margin|HPP|investor|Roscik|distributor/i);
+  }
 });
 
 test('keselamatan: nyeri dada dikenali walau disebut sisi atau pemiliknya', () => {
