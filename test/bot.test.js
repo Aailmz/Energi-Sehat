@@ -2274,3 +2274,12 @@ test('agent: teks yang ditulis AI bersamaan dengan tool diberi tahu belum terkir
   assert.match(pesanTool.content, /BELUM terkirim ke user/);
   store.close();
 });
+
+test('llm: emoji yang terpotong setengah dibuang supaya permintaannya tidak ditolak gateway', async () => {
+  const { buatClientAi } = require('../src/llm');
+  let isi = null;
+  const client = { chat: { completions: { create: async (p) => { isi = p.messages; return jawab('ok'); } } } };
+  await buatClientAi({ modelCheap: 'x' }, { client }).panggilChat({ messages: [{ role: 'system', content: `Mantap 💪${'😊'.slice(0, 1)}...` }, { role: 'user', content: 'halo 👋' }] });
+  assert.equal(isi[0].content, 'Mantap 💪...');
+  assert.equal(isi[1].content, 'halo 👋');
+});
