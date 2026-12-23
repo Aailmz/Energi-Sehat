@@ -1,3 +1,4 @@
+const fs = require('fs');
 const config = require('./config');
 const { bacaPromo } = require('./promo');
 const { buatDb } = require('./db');
@@ -49,6 +50,7 @@ async function main() {
   console.log(`   CHEAP : ${config.ai.modelCheap}`);
   console.log(`   MEDIA : ${config.ai.modelMedia}`);
   console.log(`   Promo : ${bacaPromo() || '(tidak ada)'}`);
+  console.log(`   Video sambutan: ${fs.existsSync(config.videoSambutan) ? 'aktif' : '(belum ada file)'}`);
 
   await wa.hubungkan();
   const cronTask = scheduler.mulai();

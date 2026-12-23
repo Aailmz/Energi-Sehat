@@ -45,11 +45,12 @@ function jidDiizinkan(jidIdentitas, key = {}, whitelist = config.whitelistJids) 
 }
 
 /**
- * Ubah pesan keluar (teks atau { kontak }) jadi konten Baileys. Nomor di kartu kontak memakai nomor akun yang
+ * Ubah pesan keluar (teks, { kontak }, atau { videoNote: lokasi file }) jadi konten Baileys. Nomor di kartu kontak memakai nomor akun yang
  * sedang tersambung, supaya tidak salah walau BOT_PHONE_NUMBER di .env belum diperbarui.
  */
 function susunKontenWa(pesan, idBot = '') {
   if (typeof pesan === 'string') return { text: pesan };
+  if (pesan.videoNote) return { video: { url: pesan.videoNote }, ptv: true };
   const { nama, organisasi, nomor: nomorConfig } = pesan.kontak;
   const nomor = String(idBot).endsWith('@s.whatsapp.net') ? String(idBot).split('@')[0].split(':')[0] : nomorConfig;
   if (!nomor) return { text: `Simpan nomor ini dengan nama *${nama}* ya.` };
@@ -123,7 +124,13 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
         const jedaKetik = Math.min(1300, Math.max(650, (pesan[i].length || 0) * 8));
         await new Promise((r) => setTimeout(r, jedaKetik));
       }
-      await kirimPesan(jid, pesan[i]);
+      try {
+        await kirimPesan(jid, pesan[i]);
+      } catch (err) {
+        // Video sambutan cuma pelengkap: kalau gagal terkirim, balasan teksnya tetap harus sampai
+        if (!pesan[i].videoNote) throw err;
+        console.error(`⚠️ Video note gagal terkirim ke ${jid}:`, err.message);
+      }
     }
   }
 

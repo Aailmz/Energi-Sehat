@@ -11,6 +11,11 @@ const { buatEkstraktorProfil } = require('./ekstraktor');
 
 const DB_SIM = path.join(config.dirData, 'sim.db');
 
+function teksPesan(pesan) {
+  if (typeof pesan === 'string') return pesan;
+  return pesan.videoNote ? `[Video note: ${pesan.videoNote}]` : `[Kartu kontak: ${pesan.kontak.nama} (+${pesan.kontak.nomor})]`;
+}
+
 async function main() {
   if (!config.ai.apiKey || config.ai.apiKey === 'sk-xxxx') {
     console.error('❌ Isi AI_API_KEY di .env terlebih dahulu (salin dari .env.example).');
@@ -132,7 +137,7 @@ async function main() {
 
       for (let i = 0; i < balasan.length; i++) {
         const tag = balasan.length > 1 ? ` [${i + 1}/${balasan.length}]` : '';
-        const isi = typeof balasan[i] === 'string' ? balasan[i] : `[Kartu kontak: ${balasan[i].kontak.nama} (+${balasan[i].kontak.nomor})]`;
+        const isi = teksPesan(balasan[i]);
         console.log(`\n💬 [${config.botName}${tag}]\n${isi}`);
       }
       console.log('');

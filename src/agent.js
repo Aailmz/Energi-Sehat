@@ -1,3 +1,4 @@
+const fs = require('fs');
 const config = require('./config');
 const { buatPromptGrillMe, buatPromptRefleksi, buatPromptOnboarding, buatPromptHarian, buatPromptTeamHore } = require('./prompts');
 const {
@@ -155,7 +156,7 @@ function tentukanTahapOnboarding(user, history, teksBaru) {
   return 'GRILL_ME';
 }
 
-// Sama dengan aturan di prompt: maksimal 2 bubble per balasan (kartu dan undangan ikut dihitung)
+// Sama dengan aturan di prompt: maksimal 2 bubble per balasan (kartu, undangan, dan video note ikut dihitung)
 const MAKS_BUBBLE = 2;
 
 /**
@@ -263,7 +264,7 @@ const SAMBUTAN_MULAI_PROGRAM = (nama) => [
 ];
 
 /**
- * Gabungkan pesan keluar jadi teks riwayat (kartu kontak dilewati karena bukan teks).
+ * Gabungkan pesan keluar jadi teks riwayat (kartu kontak dan video dilewati karena bukan teks).
  */
 function teksRiwayat(daftarPesan) {
   return daftarPesan.filter((p) => typeof p === 'string').join('\n\n');
@@ -487,6 +488,14 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
   const adaPesanTambahan = (konteks) => konteks.pesanSebelum.length > 0 || konteks.pesanTambahan.length > 0;
 
   /**
+   * Video note sambutan dikirim sekali setelah perkenalan, kalau file videonya memang ada.
+   */
+  function perluVideoSambutan({ user, tahap, isPesanPertama, konteks, adaBahaya }) {
+    if (adaBahaya || isPesanPertama || user?.profil?._video_terkirim || adaPesanTambahan(konteks)) return false;
+    return (tahap === 'GRILL_ME' || tahap === 'REFLEKSI') && fs.existsSync(config.videoSambutan);
+  }
+
+  /**
    * Ajakan simpan nomor dikirim sekali, setelah orangnya terbukti mau ngobrol, dan tidak ditumpuk dengan pesan lain
    * (kartu rencana, undangan, info komunitas) atau saat ada tanda bahaya.
    */
@@ -697,7 +706,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
 
   /**
    * Proses satu pesan masuk (sudah digabung jika beruntun, sudah ditranskrip jika VN, sudah dibaca jika Foto).
-   * Mengembalikan array pesan balasan: teks, atau { kontak } untuk kartu kontak
+   * Mengembalikan array pesan balasan: teks, { kontak } untuk kartu kontak, atau { videoNote } untuk video note
    */
   async function prosesPesan({ jid, teks: teksAsli, namaPengirim = null, sumber = 'teks' }) {
     const teks = terjemahkanPilihan(teksAsli, pesanBotBelumDibalas(jid));
@@ -761,7 +770,10 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
     const userKini = store.getUser(jid);
     const situasi = { user: userKini, tahap, isPesanPertama, konteks, adaBahaya };
     let isi = hasil.isi;
-    if (perluAjakanSimpanNomor(situasi)) {
+    if (perluVideoSambutan(situasi)) {
+      konteks.pesanSebelum.push({ videoNote: config.videoSambutan });
+      store.updateUser(jid, { profil: { _video_terkirim: true } });
+    } else if (perluAjakanSimpanNomor(situasi)) {
       // Kartunya makan satu bubble, jadi pengantarnya menyatu dengan balasan; pertanyaan AI tetap di paling akhir
       const ajakan = buatAjakanSimpanNomor(tahap === 'SUPPORTER' ? 'kabar dariku' : undefined);
       konteks.pesanSebelum.push(ajakan.kartu);
