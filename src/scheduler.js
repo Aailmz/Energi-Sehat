@@ -8,6 +8,7 @@ const {
   jamMenitWIB,
   hariLokal,
   hariWIB,
+  zonaUser,
   selisihHariISO,
   cocokHari,
   geserMenit,
@@ -18,6 +19,7 @@ const {
   buatPromptSapaKendor,
   buatPromptSapaOnboarding,
   buatPromptIngatUndangan,
+  buatPromptInisiatif,
 } = require('./prompts');
 const { pendekkanParagraf } = require('./format');
 const { buatTeksChannelMember } = require('./komunitas');
@@ -36,6 +38,9 @@ const MIN_HARI_RENCANA_UNTUK_REKAP = 4;
 // Undangan Team Hore yang belum menghasilkan siapa pun diingatkan sekali, 3 sampai 14 hari setelah rencana disepakati
 const INGAT_UNDANGAN_MIN_HARI = 3;
 const INGAT_UNDANGAN_MAKS_HARI = 14;
+// Esti baru mengajak ngobrol duluan kalau sudah 3 jam sepi, dan tidak berdekatan dengan pengingat berikutnya
+const INISIATIF_MIN_SEPI_MS = 3 * 60 * 60 * 1000;
+const INISIATIF_JARAK_PENGINGAT_MENIT = 120;
 const TOKEN_LEWATI = 'SKIP';
 
 function dalamJendela(jam, jamMulai, menit) {
@@ -60,6 +65,19 @@ function bersihkanPesanLlm(res) {
 // "SKIP", "SKIP.", "*skip*" -> true
 function mintaLewati(teks) {
   return String(teks || '').replaceAll(/[^a-z]/gi, '').toUpperCase() === TOKEN_LEWATI;
+}
+
+const keMenit = (jam) => Number(jam.slice(0, 2)) * 60 + Number(jam.slice(3));
+
+/**
+ * Jam sapaan inisiatif yang tetap untuk satu user di satu tanggal, tapi tersebar antar user dan antar hari
+ * supaya tidak terasa seperti robot dan tidak terkirim serentak ke semua orang.
+ */
+function jamInisiatifUser(jid, tgl, [mulai, selesai]) {
+  let acak = 0;
+  for (const huruf of `${tgl}|${jid}`) acak = (acak * 31 + huruf.codePointAt(0)) % 1000003;
+  const rentang = Math.max(1, keMenit(selesai) - keMenit(mulai) - JENDELA_SUSUL_MENIT);
+  return geserMenit(mulai, acak % rentang);
 }
 
 function sapaanNama(user) {
@@ -345,6 +363,52 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
     return terkirim;
   }
 
+  /**
+   * Boleh mengajak ngobrol duluan? Tidak kalau user minta tidak, sedang rehat, baru saja ngobrol, sapaan sebelumnya
+   * belum dibalas, atau pengingatnya sebentar lagi datang.
+   */
+  function bolehInisiatif(user, { tgl, jam, zona, sekarang }) {
+    const p = user.profil || {};
+    if (p._tanpa_inisiatif || sedangJeda(user, tgl) || terlaluLamaDiam(user, tgl)) return false;
+    if (!user.plan?.disetujui_pada || user.plan.disetujui_pada >= tgl) return false;
+    const target = jamInisiatifUser(user.jid, tgl, config.chat.jamInisiatif);
+    if (!dalamJendela(jam, target, JENDELA_SUSUL_MENIT)) return false;
+
+    const terakhirUser = store.getWaktuPesanTerakhir(user.jid, 'user');
+    if (p._inisiatif_terakhir && !(terakhirUser > p._inisiatif_terakhir)) return false;
+    const terakhir = store.getWaktuPesanTerakhir(user.jid);
+    if (terakhir && sekarang.getTime() - new Date(terakhir).getTime() < INISIATIF_MIN_SEPI_MS) return false;
+    if (store.getLogRentang(user.jid, 1, tgl).some((l) => l.kategori === 'izin')) return false;
+    const hari = hariLokal(sekarang, zona);
+    return !store.getJadwalUser(user.jid).some((j) => cocokHari(j.hari_pola, hari) && dalamJendela(j.jam_wib, jam, INISIATIF_JARAK_PENGINGAT_MENIT));
+  }
+
+  /**
+   * 2e. Esti mengajak ngobrol duluan saat user sepi, maksimal sekali sehari dan tidak diulang sebelum dibalas.
+   */
+  async function jalankanInisiatif(sekarang = new Date()) {
+    if (!config.chat.jamInisiatif) return 0;
+    let terkirim = 0;
+    for (const user of store.listUserAktif()) {
+      const zona = zonaUser(user);
+      const tgl = tanggalISO(sekarang, zona);
+      if (!bolehInisiatif(user, { tgl, jam: jamMenitLokal(sekarang, zona), zona, sekarang })) continue;
+
+      // Tandai dulu: apa pun hasilnya (gagal, SKIP), jangan dicoba lagi tiap menit di hari yang sama
+      store.updateUser(user.jid, { profil: { _inisiatif_terakhir: sekarang.toISOString() } });
+      try {
+        const konteks = { history: store.getHistory(user.jid, 10), logs: store.getLogRentang(user.jid, 3, tgl), zona, sekarang };
+        const pesan = await tulisPesan({ temperature: 0.8, system: buatPromptInisiatif(user, konteks), perintah: 'Tulis pesannya sekarang.' });
+        if (!pesan || mintaLewati(pesan)) continue;
+        await kirimKeUser(user.jid, pesan);
+        terkirim++;
+      } catch (err) {
+        console.error(`❌ Gagal kirim sapaan inisiatif ke ${user.jid}:`, err.message);
+      }
+    }
+    return terkirim;
+  }
+
   function rencanaCukupLamaUntukRekap(user, tglHariIni) {
     const mulai = user?.plan?.disetujui_pada;
     return !mulai || selisihHariISO(mulai, tglHariIni) >= MIN_HARI_RENCANA_UNTUK_REKAP;
@@ -454,6 +518,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
    */
   async function jalankanPutaran(sekarang = new Date()) {
     await jalankanAman('pengingat', () => jalankanCekPengingat(sekarang));
+    await jalankanAman('inisiatif ngobrol', () => jalankanInisiatif(sekarang));
 
     const tgl = tanggalISO(sekarang);
     const jam = jamMenitWIB(sekarang);
@@ -508,6 +573,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
     jalankanCekKendorTeamHore,
     jalankanSapaOnboarding,
     jalankanIngatUndangan,
+    jalankanInisiatif,
     jalankanRekapMingguan,
   };
 }

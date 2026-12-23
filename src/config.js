@@ -8,6 +8,13 @@ function parseList(val) {
     .filter(Boolean);
 }
 
+// "10:00-19:00" -> ['10:00', '19:00']; kosong atau salah tulis -> null (fitur mati)
+function parseRentangJam(val) {
+  const m = /^\s*([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)\s*$/.exec(String(val || ''));
+  const rentang = m && [`${m[1]}:${m[2]}`, `${m[3]}:${m[4]}`];
+  return rentang && rentang[0] < rentang[1] ? rentang : null;
+}
+
 const config = {
   // Nama program/brand (dipakai di sapaan pembuka, undangan Team Hore, dan rekap)
   botName: (process.env.BOT_NAME || 'Energi Sehat').trim(),
@@ -40,6 +47,8 @@ const config = {
     batasHariDiam: Math.max(1, Number(process.env.BATAS_HARI_DIAM || 7)),
     // Jeda acak antar pesan otomatis supaya kiriman tidak meledak bersamaan
     jedaKirimOtomatisMs: [1500, 4000],
+    // Rentang jam lokal user saat Esti boleh mengajak ngobrol duluan (kosongkan JAM_INISIATIF= untuk mematikan)
+    jamInisiatif: parseRentangJam(process.env.JAM_INISIATIF ?? '10:00-19:00'),
   },
 
   teamHore: {

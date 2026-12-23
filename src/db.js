@@ -597,6 +597,13 @@ function buatDb(lokasiDb) {
     return rows.reverse();
   }
 
+  /**
+   * Waktu (ISO) pesan terakhir, bisa dibatasi ke 'user' atau 'assistant'. Null kalau belum pernah ada.
+   */
+  function getWaktuPesanTerakhir(jid, role = null) {
+    return db.prepare('SELECT MAX(dibuat_pada) AS waktu FROM chat_history WHERE jid = ? AND (? IS NULL OR role = ?)').get(jid, role, role).waktu;
+  }
+
   function resetHistory(jid) {
     db.prepare('DELETE FROM chat_history WHERE jid = ?').run(jid);
   }
@@ -649,6 +656,7 @@ function buatDb(lokasiDb) {
     tandaiUpdateMingguanHoreTerkirim,
     tambahHistory,
     getHistory,
+    getWaktuPesanTerakhir,
     resetHistory,
     hapusUser,
   };

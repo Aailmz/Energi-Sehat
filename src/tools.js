@@ -406,6 +406,13 @@ const TOOLS_HARIAN = [
     },
   ),
   fn(
+    'atur_pesan_otomatis',
+    'Nyalakan atau matikan pesan yang kamu kirim duluan. Panggil saat user keberatan sering dichat duluan, atau minta dinyalakan lagi. Pengingat rutinitas tidak terpengaruh (untuk itu pakai jeda_pendampingan atau hapus_jadwal).',
+    {
+      ngobrol_duluan: { type: 'boolean', description: 'false = berhenti mengajak ngobrol duluan.' },
+    },
+  ),
+  fn(
     'lanjutkan_pendampingan',
     'Aktifkan lagi pengingat & check-in setelah jeda (atau batalkan jeda yang sudah dijadwalkan), saat user bilang mau lanjut.',
   ),
@@ -866,6 +873,14 @@ function buatEksekutorTools(store) {
       }
       store.lanjutkanPendampingan(ctx.jid);
       return { ok: true, jumlah_jadwal_aktif: store.getJadwalUser(ctx.jid).length };
+    },
+
+    async atur_pesan_otomatis(args, ctx) {
+      const profil = {};
+      if (typeof args.ngobrol_duluan === 'boolean') profil._tanpa_inisiatif = !args.ngobrol_duluan;
+      if (Object.keys(profil).length === 0) return { ok: false, error: 'KOSONG: isi `ngobrol_duluan` sesuai permintaan user.' };
+      store.updateUser(ctx.jid, { profil });
+      return { ok: true, catatan: 'Sudah diatur. Konfirmasi singkat, dan sebut pengingat rutinitasnya tetap jalan.' };
     },
 
     async ubah_gaya_bahasa(args, ctx) {

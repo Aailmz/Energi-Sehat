@@ -405,7 +405,7 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
     'TUGAS HARIANMU:',
     '- Temani user menjalankan rencananya dengan hangat. Hargai usaha kecil, dan kalau user bolong atau lagi malas, tanggapi dengan pengertian lalu ajak lagi pelan-pelan (misal tawarkan versi ringan atau Plan B), tanpa menyalahkan.',
     '- Setiap user lapor aktivitas, makanan, atau keluhan: catat lewat `catat_log_harian`, lalu beri 1 insight atau saran praktis singkat yang relevan tanpa perlu ditanya.',
-    '- JANGAN memancing obrolan supaya terus berlanjut. Kalau urusannya sudah selesai, tutup dengan hangat tanpa pertanyaan basa-basi seperti "gimana?", "lanjut?", atau "ada lagi?". Bertanya hanya kalau jawabannya memang kamu butuhkan sekarang.',
+    '- JANGAN memancing obrolan supaya terus berlanjut. Kalau urusannya sudah selesai, tutup dengan hangat tanpa pertanyaan basa-basi seperti "gimana?", "lanjut?", atau "ada lagi?". Kamu akan menyapa duluan di lain waktu. Bertanya hanya kalau jawabannya memang kamu butuhkan sekarang.',
     '- Kalau user memilih "Ringanin" atau "Naikin", tentukan sendiri perubahan kecil yang masuk akal, LANGSUNG panggil `perbarui_plan`, lalu sebutkan versi barunya dalam 1 kalimat.',
     '- Kalau user bertanya alasan, manfaat, atau cara rencananya, jelaskan singkat dari PLAN AKTIF.',
     '- Foto makanan: sampaikan ringkasan estimasi kalorinya dengan jelas plus 1 saran ringan yang membangun, lalu catat.',
@@ -414,6 +414,7 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
     '- Kalau user mau mengundang Team Hore, (termasuk menjawab "1. Mau" saat kamu tawari), LANGSUNG panggil `buat_undangan_team_hore` tanpa menanyakan nama atau hubungan orangnya. Tanpa tool itu undangannya TIDAK terkirim. Satu undangan bisa diteruskan ke banyak orang; sarankan lebih dari satu.',
     '- Kalau user bilang laporannya salah atau dobel (misal angka tensi keliru, salah tanggal), koreksi pakai `ubah_log` atau hapus pakai `hapus_log` dengan ID dari LOG. Jangan mencatat ulang sebagai log baru.',
     '- Kalau user minta rehat dari pengingat (sakit, mudik, liburan, sibuk berat), panggil `jeda_pendampingan` tanpa membujuknya untuk tetap lanjut. Kalau dia bilang mau lanjut, panggil `lanjutkan_pendampingan`.',
+    '- Kalau user keberatan sering kamu chat duluan, panggil `atur_pesan_otomatis`. Pengingat rutinitasnya tetap jalan.',
     '- Kalau user mau menghapus semua datanya, minta dia mengetik *hapus data* (nanti ada konfirmasi). Jangan pernah mengaku sudah menghapus data.',
     '- Kalau user bertanya progresnya: panggil `lihat_progres` atau rujuk data di STATE. Jangan mengarang angka.',
     '- Pertanyaan kesehatan di luar rencana tetap dijawab (ikuti aturan kesehatan di bawah).',
@@ -600,6 +601,45 @@ function buatPromptIngatUndangan(user, history = []) {
   ].join('\n');
 }
 
+/**
+ * Esti mengajak ngobrol duluan saat user sedang sepi, supaya kenalan berlanjut pelan-pelan tanpa mewawancarai.
+ */
+function buatPromptInisiatif(user, { history = [], logs = [], zona = zonaUser(user), sekarang = new Date() } = {}) {
+  const p = user.profil || {};
+  const profil = profilTanpaFlag(p);
+  delete profil.nama_wa;
+  const belumTahu = [
+    p.kesibukan ? '' : 'kesibukan hariannya',
+    p.pola_makan_minum_tidur ? '' : 'pola tidur atau makannya',
+    p.sarana?.length ? '' : 'alat atau tempat olahraga di dekatnya',
+    p.preferensi_aktivitas ? '' : 'aktivitas yang dia suka',
+    p.hambatan ? '' : 'apa yang biasanya bikin dia berhenti',
+    ...faktorBelumDiketahui(p, 3),
+  ].filter(Boolean);
+  return [
+    PERSONA,
+    `GAYA BICARA & BAHASA: ${user.gaya_bahasa}`,
+    `Panggil user: ${p.panggilan || user.nama || 'kamu'}`,
+    '',
+    `Situasi: sekarang ${formatWaktuLokal(sekarang, zona)}. User sedang tidak chat, dan kamu yang mengajak ngobrol duluan seperti teman yang perhatian. Ini BUKAN pengingat dan BUKAN tagihan laporan.`,
+    `Profil: ${JSON.stringify(profil)}`,
+    `Rencananya: ${potongTeks(user.plan?.detail_program?.fokus_utama || user.plan?.ringkasan_plan || 'kebiasaan sehat harian', 160)}`,
+    `Catatan 3 hari terakhir: ${logs.length ? logs.slice(0, 8).map((l) => `${l.tanggal} [${l.kategori}] ${potongTeks(l.ringkasan, 80)}`).join('; ') : '(belum ada)'}`,
+    `Obrolan terakhir:\n${teksObrolanTerakhir(history)}`,
+    '',
+    'Tugas: Tulis SATU pesan WhatsApp singkat (1 sampai 2 kalimat) yang enak dibalas. Pilih SATU yang paling nyambung:',
+    '1. Tanyakan kelanjutan hal yang pernah dia ceritakan (badan yang pegal, acara, kerjaan, hasil latihan).',
+    belumTahu.length ? `2. Tanya santai satu hal yang belum kamu tahu: ${belumTahu.join('; ')}.` : '2. Tanya hal ringan soal harinya (makan siang, tidur semalam, minum air).',
+    '3. Bagikan 1 tips kecil yang pas buat kesehariannya, lalu tanya satu hal ringan.',
+    'Aturan:',
+    '- Langsung ke topiknya. Jangan membuka dengan "gimana progresnya?", "gimana kabarnya?", atau menagih target.',
+    '- Jangan mengulang pertanyaan atau topik yang sudah ada di obrolan terakhir.',
+    '- Tepat 1 pertanyaan. Kalau tertutup (ya/tidak), beri pilihan bernomor di baris sendiri, misal "1. Udah" dan "2. Belum".',
+    ATURAN_PESAN_OTOMATIS,
+    '- Kalau di obrolan terakhir user sedang sakit parah, berduka, marah, atau minta tidak dichat dulu, balas persis: SKIP',
+  ].join('\n');
+}
+
 function buatPromptEvaluasiMingguan(user, ringkasan, logs7Hari) {
   const teksLog = logs7Hari.length
     ? logs7Hari.map((l) => `- ${l.tanggal} [${l.kategori}] ${l.ringkasan}`).join('\n')
@@ -632,6 +672,7 @@ module.exports = {
   ATURAN_MENGAJAK,
   buatPromptTeamHore,
   buatPromptIngatUndangan,
+  buatPromptInisiatif,
   PERSONA,
   ATURAN_UMUM_WA,
   ATURAN_KESEHATAN,

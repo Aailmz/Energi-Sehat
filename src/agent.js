@@ -28,6 +28,7 @@ const TOOL_PENCATAT = new Set([
   'hapus_jadwal',
   'perbarui_plan',
   'ubah_gaya_bahasa',
+  'atur_pesan_otomatis',
   'jeda_pendampingan',
   'lanjutkan_pendampingan',
 ]);
