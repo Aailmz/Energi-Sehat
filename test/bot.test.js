@@ -161,7 +161,7 @@ test('tools: safety gate jenis kelamin lolos kalau sudah jelas dari panggilan', 
   const tools = buatEksekutorTools(store);
   const jid = '628780@s.whatsapp.net';
   store.updateUser(jid, { profil: { panggilan: 'Pak Joko', kondisi_fisik_dan_cedera: 'aman' } });
-  const hasil = await tools.simpan_plan_user({ ringkasan_plan: 'Jalan sore', daftar_jadwal: [] }, { jid });
+  const hasil = await tools.simpan_plan_user({ ringkasan_plan: 'Jalan sore', daftar_jadwal: [], tanpa_pengingat: true }, { jid });
   assert.equal(hasil.ok, true);
   assert.equal(store.getUser(jid).profil.jenis_kelamin, 'L');
   store.close();
@@ -1863,7 +1863,7 @@ test('profil: nama disimpan tanpa sapaan walau AI mengirim "Mas Dimas"', async (
   terapkanUpdateProfil(store, jid, { nama: 'Mas Dimas', panggilan: 'Mas Dimas' });
   assert.equal(store.getUser(jid).nama, 'Dimas');
   await tools.simpan_plan_user(
-    { nama: 'Bu Rina', jenis_kelamin: 'P', kondisi_fisik_dan_cedera: 'aman', ringkasan_plan: 'x', daftar_jadwal: [] },
+    { nama: 'Bu Rina', jenis_kelamin: 'P', kondisi_fisik_dan_cedera: 'aman', ringkasan_plan: 'x', daftar_jadwal: [], tanpa_pengingat: true },
     { jid },
   );
   assert.equal(store.getUser(jid).nama, 'Rina');
@@ -2338,6 +2338,25 @@ test('teks bawaan: semua paragraf muat 3 baris HP dan setiap balasan maksimal 2 
   store.close();
 });
 
+test('tools: rencana tanpa jadwal ditolak supaya pengingat yang dijanjikan benar-benar ada, kecuali user menolak diingatkan', async () => {
+  const { buatEksekutorTools } = require('../src/tools');
+  const store = buatDb(':memory:');
+  const jid = '628964@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Budi', profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'sehat' } });
+  const tools = buatEksekutorTools(store);
+  const args = { ringkasan_plan: 'Jalan cepat 15 menit jam 6 pagi' };
+  for (const a of [args, { ...args, daftar_jadwal: [] }]) {
+    const hasil = await tools.simpan_plan_user(a, { jid });
+    assert.equal(hasil.ok, false);
+    assert.match(hasil.error, /JADWAL_KOSONG/);
+  }
+  assert.equal(store.getUser(jid).status, 'ONBOARDING');
+  const tanpa = await tools.simpan_plan_user({ ...args, daftar_jadwal: [], tanpa_pengingat: true }, { jid });
+  assert.equal(tanpa.ok, true);
+  assert.match(tanpa.catatan, /jangan menjanjikan akan mengingatkan/);
+  store.close();
+});
+
 test('llm: emoji yang terpotong setengah dibuang supaya permintaannya tidak ditolak gateway', async () => {
   const { buatClientAi } = require('../src/llm');
   let isi = null;
@@ -2345,4 +2364,21 @@ test('llm: emoji yang terpotong setengah dibuang supaya permintaannya tidak dito
   await buatClientAi({ modelCheap: 'x' }, { client }).panggilChat({ messages: [{ role: 'system', content: `Mantap 💪${'😊'.slice(0, 1)}...` }, { role: 'user', content: 'halo 👋' }] });
   assert.equal(isi[0].content, 'Mantap 💪...');
   assert.equal(isi[1].content, 'halo 👋');
+});
+
+test('harian: pengingat berikutnya dihitung kode, dan pilihan "Ringanin" harus benar-benar mengubah rencana', async () => {
+  const { pengingatBerikutnya } = require('../src/waktu');
+  const { buatPromptHarian } = require('../src/prompts');
+  const jadwal = [{ id: 1, hari_pola: 'senin,rabu,jumat', jam_wib: '06:00', nama_rutinitas: 'Jalan', terakhir_terkirim: '2026-12-23' }];
+  assert.equal(pengingatBerikutnya(jadwal, 'WIB', new Date('2026-12-23T12:00:00+07:00')), 'Jumat, 25 Des jam 06:00 (lusa)');
+  assert.match(buatPromptHarian({ nama: 'Budi', status: 'AKTIF', profil: {}, plan: {} }, jadwal, [], []), /PENGINGAT BERIKUTNYA: \S+, \d+ \S+ jam 06:00/);
+
+  const store = buatDb(':memory:');
+  const jid = '628965@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Budi', status: 'AKTIF', plan: { ringkasan_plan: 'Jalan 15 menit' } });
+  store.tambahHistory(jid, 'assistant', 'Minggu depan rencananya mau gimana?\n1. Tetap\n2. Ringanin\n3. Naikin');
+  const llm = llmBerurutan(['Oke, jadi 5 menit aja ya!', { tool: 'perbarui_plan', args: { ringkasan_plan: 'Jalan 5 menit' } }, 'Beres, sekarang jalan 5 menit aja ya!']);
+  await buatAgent({ store, llm }).prosesPesan({ jid, teks: '2' });
+  assert.equal(store.getUser(jid).plan.ringkasan_plan, 'Jalan 5 menit');
+  store.close();
 });
