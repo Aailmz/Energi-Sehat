@@ -17,7 +17,10 @@ const {
   buatPromptEvaluasiMingguan,
   buatPromptSapaKendor,
   buatPromptSapaOnboarding,
+  buatPromptIngatUndangan,
 } = require('./prompts');
+const { buatTemplateUndanganTeamHore } = require('./tools');
+const { buatTeksChannelMember } = require('./komunitas');
 const { rapikanJawaban } = require('./agent');
 const { sedangJeda } = require('./db');
 
@@ -30,6 +33,9 @@ const SAPA_ONBOARDING_MIN_HARI = 1;
 const SAPA_ONBOARDING_MAKS_HARI = 14;
 // Rekap mingguan baru dikirim kalau rencana sudah berjalan minimal 4 hari
 const MIN_HARI_RENCANA_UNTUK_REKAP = 4;
+// Undangan Team Hore yang belum menghasilkan siapa pun diingatkan sekali, 3 sampai 14 hari setelah rencana disepakati
+const INGAT_UNDANGAN_MIN_HARI = 3;
+const INGAT_UNDANGAN_MAKS_HARI = 14;
 const TOKEN_LEWATI = 'SKIP';
 
 function dalamJendela(jam, jamMulai, menit) {
@@ -60,7 +66,42 @@ function sapaanNama(user) {
   return user?.profil?.panggilan || user?.nama || '';
 }
 
-function buatScheduler({ store, llm, kirimPesan }) {
+function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0, 0] }) {
+  let terakhirKirim = 0;
+
+  /**
+   * Beri jeda acak antar pesan otomatis: kiriman beruntun dengan isi mirip ke banyak nomor terbaca sebagai spam oleh WhatsApp.
+   */
+  async function kirimPesan(jid, pesan) {
+    const [min, maks] = jedaKirimMs;
+    const sisa = terakhirKirim + min + Math.random() * (maks - min) - Date.now();
+    if (sisa > 0) await new Promise((r) => setTimeout(r, sisa));
+    await kirimLangsung(jid, pesan);
+    terakhirKirim = Date.now();
+  }
+
+  /**
+   * Tanggal terakhir ada kabar dari member (log, chat, akhir jeda, atau mulai rencana).
+   */
+  function acuanKabarUser(user, tglHariIni) {
+    return tanggalAcuanTerbaru(
+      [
+        store.getTanggalLogTerakhir(user.jid),
+        user.terakhir_interaksi,
+        user.jeda_sampai,
+        user.plan?.disetujui_pada,
+        user.dibuat_pada ? tanggalISO(new Date(user.dibuat_pada)) : null,
+      ],
+      tglHariIni,
+    );
+  }
+
+  // Lebih dari batas hari tanpa balasan sama sekali: berhenti mengirim sampai dia muncul lagi
+  function terlaluLamaDiam(user, tglHariIni) {
+    const acuan = acuanKabarUser(user, tglHariIni);
+    return Boolean(acuan) && selisihHariISO(acuan, tglHariIni) > config.chat.batasHariDiam;
+  }
+
   async function tulisPesan({ tier = 'cheap', temperature = 0.6, maxTokens = 350, system, perintah }) {
     const res = await llm.panggilChat({
       tier,
@@ -97,6 +138,19 @@ function buatScheduler({ store, llm, kirimPesan }) {
   async function prosesSatuPengingat(j, { tgl, jam, zona }) {
     const user = store.getUser(j.user_jid);
     if (user?.status !== 'AKTIF' || sedangJeda(user, tgl)) return false;
+
+    if (terlaluLamaDiam(user, tgl)) {
+      store.tandaiJadwalTerkirim(j.id, tgl);
+      const acuan = acuanKabarUser(user, tgl);
+      if (user.profil?._pengingat_istirahat >= acuan) return false;
+      const nama = sapaanNama(user);
+      await kirimKeUser(
+        user.jid,
+        `Halo${nama ? ` ${nama}` : ''}, pengingatnya aku istirahatkan dulu ya biar nggak ganggu. Rencanamu tetap aku simpan kok.\n\nBegitu kamu siap, balas *lanjut* aja. Kita mulai lagi dari versi yang paling ringan, nggak perlu ngejar yang kelewat.`,
+      );
+      store.updateUser(user.jid, { profil: { _pengingat_istirahat: tgl } });
+      return true;
+    }
 
     const logsHariIni = store.getLogRentang(j.user_jid, 1, tgl);
     // User sudah izin (sakit/berhalangan) hari ini: jangan ditagih
@@ -149,16 +203,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
 
     for (const user of store.listUserAktif()) {
       if (sedangJeda(user, tglHariIni)) continue;
-      const acuan = tanggalAcuanTerbaru(
-        [
-          store.getTanggalLogTerakhir(user.jid),
-          user.terakhir_interaksi,
-          user.jeda_sampai,
-          user.plan?.disetujui_pada,
-          user.dibuat_pada ? tanggalISO(new Date(user.dibuat_pada)) : null,
-        ],
-        tglHariIni,
-      );
+      const acuan = acuanKabarUser(user, tglHariIni);
       if (!acuan) continue;
       const hariKosong = selisihHariISO(acuan, tglHariIni);
       if (hariKosong < batasSapa) continue;
@@ -205,16 +250,20 @@ function buatScheduler({ store, llm, kirimPesan }) {
       const hariKosong = selisihHariISO(acuan, tglHariIni);
       if (hariKosong < (rel.batas_hari_kendor || config.teamHore.batasHariKendor)) continue;
 
+      // Maksimal sekian kabar per masa sepi; hitungannya mulai lagi begitu member muncul
+      const sudahDikabari = rel.terakhir_alert_kendor > acuan ? rel.jumlah_alert_kendor : 0;
+      if (sudahDikabari >= config.teamHore.maksAlertKendor) continue;
+
       const namaMember = rel.member_nama || 'temanmu';
       const pesan = [
-        `Halo *${rel.nama_supporter || 'Team Hore'}*,`,
-        `Kayaknya *${namaMember}* lagi mulai kendor nih, udah *${hariKosong} hari* belum ada kabar aktivitasnya.`,
-        'Kalau lagi senggang, boleh tolong dijapri atau disemangatin lagi ya biar semangatnya balik!',
+        `Halo${rel.nama_supporter ? ` *${rel.nama_supporter}*` : ''}, *${namaMember}* lagi butuh kamu nih. Kayaknya mulai kendor, udah *${hariKosong} hari* belum ada kabar.`,
+        `Satu chat dari kamu bisa bikin dia mulai lagi. Japri sekarang yuk, yang ringan aja, misalnya: "Lagi sibuk ya? Jalan santai 10 menit bareng yuk sore ini."`,
+        '_Mau berhenti dikabari? Balas *stop*._',
       ].join('\n\n');
 
       try {
-        await kirimPesan(rel.supporter_jid, pesan);
-        store.tandaiAlertKendorTerkirim(rel.id, tglHariIni);
+        await kirimKeUser(rel.supporter_jid, pesan);
+        store.tandaiAlertKendorTerkirim(rel.id, tglHariIni, sudahDikabari + 1);
         terkirim++;
       } catch (err) {
         console.error(`❌ Gagal kirim alert kendor ke ${rel.supporter_jid}:`, err.message);
@@ -260,6 +309,44 @@ function buatScheduler({ store, llm, kirimPesan }) {
     return terkirim;
   }
 
+  /**
+   * 2d. Ingatkan sekali member yang belum punya satu pun Team Hore, lengkap dengan undangan siap terusin.
+   */
+  async function jalankanIngatUndangan(sekarang = new Date()) {
+    const tglHariIni = tanggalISO(sekarang);
+    let terkirim = 0;
+
+    for (const user of store.listUserAktif()) {
+      const mulai = user.plan?.disetujui_pada;
+      if (!mulai || user.profil?._ingat_undangan || sedangJeda(user, tglHariIni)) continue;
+      const lama = selisihHariISO(mulai, tglHariIni);
+      if (lama < INGAT_UNDANGAN_MIN_HARI || lama > INGAT_UNDANGAN_MAKS_HARI) continue;
+      if (store.getTeamHoreMember(user.jid).length > 0) continue;
+      // Yang sedang sepi disapa dulu lewat sapa kendor, jangan ditambah permintaan
+      if (selisihHariISO(acuanKabarUser(user, tglHariIni), tglHariIni) > 1) continue;
+
+      let pesan = null;
+      try {
+        pesan = await tulisPesan({ system: buatPromptIngatUndangan(user, store.getHistory(user.jid, 8)), perintah: 'Tulis pesannya sekarang.' });
+      } catch (err) {
+        console.error(`Fallback ingat undangan ${user.jid}:`, err.message);
+      }
+      store.updateUser(user.jid, { profil: { _ingat_undangan: tglHariIni } });
+      if (mintaLewati(pesan)) continue;
+      pesan ||= 'Rencanamu udah mulai jalan, keren! Biar makin susah buat berhenti, terusin undangan di bawah ini ke minimal 2 orang terdekatmu hari ini ya 👇';
+
+      try {
+        await kirimKeUser(user.jid, pesan);
+        const undangan = store.buatUndanganTeamHore(user.jid, { batasHariKendor: config.teamHore.batasHariKendor });
+        await kirimKeUser(user.jid, buatTemplateUndanganTeamHore(user.nama, undangan.kode_undangan));
+        terkirim++;
+      } catch (err) {
+        console.error(`❌ Gagal kirim ingat undangan ke ${user.jid}:`, err.message);
+      }
+    }
+    return terkirim;
+  }
+
   function rencanaCukupLamaUntukRekap(user, tglHariIni) {
     const mulai = user?.plan?.disetujui_pada;
     return !mulai || selisihHariISO(mulai, tglHariIni) >= MIN_HARI_RENCANA_UNTUK_REKAP;
@@ -285,12 +372,18 @@ function buatScheduler({ store, llm, kirimPesan }) {
 
     await kirimKeUser(user.jid, pesan);
     store.updateUser(user.jid, { terakhir_rekap_mingguan: tglHariIni });
+
+    // Pamerkan channel sekali, setelah evaluasi pertama (user sudah merasakan manfaatnya dulu)
+    if (!user.profil?._channel_terkirim) {
+      await kirimKeUser(user.jid, buatTeksChannelMember());
+      store.updateUser(user.jid, { profil: { _channel_terkirim: true } });
+    }
   }
 
   function komentarKonsistensi(hariTercatat) {
-    if (hariTercatat >= 5) return 'Mantap banget konsistensinya minggu ini! Boleh banget dikasih apresiasi.';
-    if (hariTercatat >= 3) return 'Lumayan berjalan, semangat sedikit lagi biar makin konsisten minggu depan.';
-    return 'Minggu ini agak sepi nih, boleh dijapri buat kasih semangat lagi ya.';
+    if (hariTercatat >= 5) return 'Konsisten banget! Kirim pujian singkat sekarang ya, biar dia makin semangat lanjut.';
+    if (hariTercatat >= 3) return 'Udah jalan, tinggal sedikit lagi biar makin konsisten. Satu chat semangat dari kamu bakal kerasa banget.';
+    return 'Minggu ini agak sepi. Coba japri dia hari ini, tanya kabarnya dulu aja.';
   }
 
   /**
@@ -306,7 +399,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
 
     for (const user of store.listUserAktif()) {
       if (user.terakhir_rekap_mingguan === tglHariIni || sedangJeda(user, tglHariIni)) continue;
-      if (!rencanaCukupLamaUntukRekap(user, tglHariIni)) continue;
+      if (!rencanaCukupLamaUntukRekap(user, tglHariIni) || terlaluLamaDiam(user, tglHariIni)) continue;
       try {
         await kirimRekapMember(user, tglHariIni);
         totalMember++;
@@ -319,16 +412,24 @@ function buatScheduler({ store, llm, kirimPesan }) {
     for (const rel of store.listRelasiTeamHoreAktif()) {
       if (rel.terakhir_update_mingguan === tglHariIni) continue;
       if (sedangJeda({ jeda_sampai: rel.member_jeda_sampai, jeda_mulai: rel.member_jeda_mulai }, tglHariIni)) continue;
-      if (!rencanaCukupLamaUntukRekap(store.getUser(rel.member_jid), tglHariIni)) continue;
+      const member = store.getUser(rel.member_jid);
+      if (!rencanaCukupLamaUntukRekap(member, tglHariIni) || terlaluLamaDiam(member, tglHariIni)) continue;
 
       const ringkasan = store.hitungRingkasanKonsistensi(rel.member_jid, 7, tglHariIni);
       const pesan = [
-        `Update mingguan *Team Hore* untuk *${rel.nama_supporter || 'Team Hore'}*:`,
-        `Minggu ini *${rel.member_nama || 'temanmu'}* tercatat aktif *${ringkasan.hariTercatat} dari 7 hari* di *${config.botName}*. ${komentarKonsistensi(ringkasan.hariTercatat)}`,
-      ].join('\n\n');
+        `Halo${rel.nama_supporter ? ` *${rel.nama_supporter}*` : ''}, ini kabar mingguan dari timmu 📣`,
+        `Minggu ini *${rel.member_nama || 'temanmu'}* aktif *${ringkasan.hariTercatat} dari 7 hari*. ${komentarKonsistensi(ringkasan.hariTercatat)}`,
+        // Ajakan ikut program hanya sekali, di kabar mingguan pertama, untuk yang belum jadi member
+        !rel.terakhir_update_mingguan && store.getUser(rel.supporter_jid)?.status === 'SUPPORTER'
+          ? 'Kamu sendiri kapan mulai? Biar bisa saling jaga, balas *mulai* sekarang, langkah pertamanya cuma ngobrol santai.'
+          : '',
+        '_Mau berhenti dikabari? Balas *stop*._',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
       try {
-        await kirimPesan(rel.supporter_jid, pesan);
+        await kirimKeUser(rel.supporter_jid, pesan);
         store.tandaiUpdateMingguanHoreTerkirim(rel.id, tglHariIni);
         totalHore++;
       } catch (err) {
@@ -364,6 +465,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
       await jalankanAman('sapa kendor', () => jalankanSapaKendor(sekarang));
       await jalankanAman('cek kendor Team Hore', () => jalankanCekKendorTeamHore(sekarang));
       await jalankanAman('sapa onboarding', () => jalankanSapaOnboarding(sekarang));
+      await jalankanAman('ingat undangan Team Hore', () => jalankanIngatUndangan(sekarang));
     }
 
     if (
@@ -407,6 +509,7 @@ function buatScheduler({ store, llm, kirimPesan }) {
     jalankanSapaKendor,
     jalankanCekKendorTeamHore,
     jalankanSapaOnboarding,
+    jalankanIngatUndangan,
     jalankanRekapMingguan,
   };
 }
