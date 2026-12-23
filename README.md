@@ -9,11 +9,18 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
 - **Pertanyaan kesehatan tetap dijawab** secara edukatif (angka normal, penyebab umum, tips aman, tanda harus ke dokter) dengan disclaimer ringan. Esti tidak memberi diagnosis pasti, tidak mengubah dosis obat, dan **tidak pernah menulis link**.
 - **Tanda bahaya** (nyeri dada, gejala stroke, sesak berat, pingsan/kejang, perdarahan, keinginan menyakiti diri, tensi atau gula darah ekstrem) dideteksi otomatis. Esti lalu mengutamakan arahan ke IGD atau 119/112.
 
+## Gaya Chat
+- Maksimal **2 bubble** per balasan, paragraf pendek (sekitar 3 baris di layar HP), dan emoji secukupnya. Paragraf yang kepanjangan dipecah otomatis di `src/format.js`.
+- Pertanyaan tertutup memakai **pilihan bernomor** (`1. Mau`, `2. Nanti dulu`). User cukup membalas angkanya.
+- Rencana ditulis per poin. Penjelasan lengkap baru diberikan kalau user memintanya, dan Esti yang menawarkan.
+- Obrolan harian ditutup dengan pernyataan, bukan pancingan seperti "lanjut terus?" atau "gimana?".
+
 ## Alur User
-1. **Kenalan.** Sapaan pembuka, tanya panggilan, ajakan simpan nomor lewat kartu kontak (sekali), lalu ngobrol santai soal keseharian, tidur, makan, dan kondisi fisik. Jenis kelamin dan kondisi fisik/cedera wajib diketahui sebelum rencana disimpan.
-2. **Refleksi.** Esti merangkum pola hidup user, memberi insight, lalu user memilih fokus yang mau dibenahi duluan.
-3. **Susun rencana.** Esti menjelaskan kenapa, bagaimana caranya, dan Plan B, lalu menyepakati jam pengingat. Setelah disimpan, user langsung menerima **kartu ringkasan rencana** (fokus, langkah, Plan B, kebiasaan pendukung, hal yang perlu diperhatikan, jadwal pengingat), disusul **undangan Team Hore siap terusin**.
-4. **Harian.** User lapor kapan saja. Esti mencatat, memberi 1 insight, dan menyesuaikan rencana bila perlu.
+1. **Kenalan singkat.** Sapaan pembuka dan tanya panggilan, video note sambutan (kalau filenya ada), lalu ajakan simpan nomor lewat kartu kontak. Masing-masing sekali saja.
+2. **Tawaran program.** Setelah sekitar 3 sampai 4 balasan user, Esti memberi 1 insight dari ceritanya dan menawarkan program dengan pilihan bernomor.
+3. **Susun rencana.** Umur, jenis kelamin, cedera/penyakit, dan kehamilan (bila relevan) dicek dulu, lalu Esti mengusulkan rencana dan jam pengingat. Setelah disimpan, user menerima **kartu ringkasan rencana** (fokus, jadwal, Plan B, hal yang perlu diperhatikan).
+4. **Team Hore.** Esti bertanya dulu apakah user mau ditemani. **Undangan siap terusin** baru dikirim kalau user setuju.
+5. **Harian.** User lapor kapan saja. Esti mencatat, memberi 1 insight, dan menyesuaikan rencana bila perlu.
 
 ## Fitur
 - **Model AI bertingkat:** `AI_MODEL_SMART` untuk onboarding, evaluasi mingguan, & obrolan dengan Team Hore, `AI_MODEL_CHEAP` untuk obrolan harian, pengingat, dan sapaan, serta `AI_MODEL_MEDIA` untuk voice note & foto (estimasi kalori, layar tensi, timbangan).
@@ -26,13 +33,15 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
 - **Jeda & lanjut:** user bisa minta rehat ("jeda dulu seminggu, lagi mudik"). Selama jeda, pengingat, sapaan, rekap, dan kabar ke Team Hore berhenti. Cukup bilang "lanjut" untuk menyalakan lagi.
 - **Sapaan lembut:** member yang mulai sepi disapa sekali per masa sepi, sehari sebelum Team Hore dikabari. User yang berhenti di tengah kenalan disapa sekali saja, dan tidak disapa kalau dia jelas tidak mau lanjut.
 - **Team Hore:**
-  - Undangan terkirim otomatis begitu rencana tersimpan dan diarahkan ke minimal 2 orang. Satu link bisa dipakai banyak orang; member tidak ditanya siapa orangnya. Kalau belum ada yang bergabung, member diingatkan sekali setelah 3 hari.
-  - Orang yang bergabung ditanya langsung nama dan hubungannya, dikirimi kartu kontak, lalu ditawari info komunitas dan programnya sendiri. Kalau dia ikut, rencananya nanti juga ditutup dengan undangan Team Hore, dan orang yang dia dukung disarankan jadi yang pertama dikirimi.
+  - Undangan dikirim setelah user setuju, dan diarahkan ke minimal 2 orang. Satu link bisa dipakai banyak orang; member tidak ditanya siapa orangnya. Kalau belum ada yang bergabung, member ditawari sekali lagi setelah 3 hari.
+  - Orang yang bergabung ditanya langsung nama dan hubungannya, dikirimi kartu kontak, lalu ditawari info komunitas dan programnya sendiri. Kalau dia ikut, dia nanti juga ditawari undangan Team Hore-nya sendiri, dan orang yang dia dukung disarankan jadi yang pertama dikirimi.
   - Team Hore menerima kabar mingguan dan kabar saat member mulai kendor (maksimal 2 kali per masa sepi). Angka medis dan isi obrolan tetap privat. Balas `stop` untuk berhenti.
   - Kalau member mengeluarkan seseorang, link lamanya ikut mati dan undangan berikutnya memakai kode baru.
 - **Komunitas & channel:** info resmi Energi Sehat, Elowrie, dan link channel ada di `src/komunitas.js`, dikirim sebagai template. Member menerimanya sekali setelah evaluasi mingguan pertama; Team Hore saat ingin tahu lebih banyak. Esti dilarang mengklaim khasiat produk atau mengarang promo.
 - **Anti-spam:** pengingat dan rekap diistirahatkan kalau user diam lebih dari 7 hari (nyala lagi begitu dia membalas), dan pesan otomatis dikirim dengan jeda acak.
-- **Evaluasi mingguan** setiap Minggu malam. Dilewati untuk rencana yang baru berjalan kurang dari 4 hari. Hari izin tidak dihitung sebagai hari bolong.
+- **Mengajak ngobrol duluan:** kalau user sepi, Esti menyapa dengan topik yang nyambung dengan rencananya, maksimal sekali sehari di rentang `JAM_INISIATIF`. Tidak dikirim kalau obrolan terakhir kurang dari 3 jam lalu, sapaan sebelumnya belum dibalas, ada pengingat dalam 2 jam, atau user sedang jeda. User bisa mematikannya lewat obrolan ("jangan chat duluan ya").
+- **Info promo:** diisi manual oleh admin, lihat [Promo](#promo).
+- **Evaluasi mingguan** setiap Minggu malam, dengan pilihan rencana tetap, diringanin, atau dinaikin. Dilewati untuk rencana yang baru berjalan kurang dari 4 hari. Hari izin tidak dihitung sebagai hari bolong.
 - **Hapus data:** user mengetik `hapus data`, lalu membalas `YA HAPUS` dalam 10 menit. Semua profil, rencana, jadwal, catatan, riwayat obrolan, dan relasi Team Hore terhapus permanen.
 - **Lapisan WhatsApp:** pesan beruntun digabung, satu user diproses berurutan (tidak paralel), mendukung voice note, foto, stiker, dokumen, dan kutipan balasan. Grup dan channel diabaikan.
 
@@ -42,9 +51,32 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
 | `hapus data` lalu `YA HAPUS` | Hapus semua data permanen (dengan konfirmasi) |
 | `HORE-XXXX-XXXX` | Aktivasi jadi Team Hore dari link undangan |
 | `stop` atau `berhenti team hore` | Berhenti jadi Team Hore |
+| `stop promo` | Berhenti menerima info promo |
 | `mulai` | Team Hore yang ingin ikut didampingi untuk dirinya sendiri |
 
 Selain itu semuanya lewat obrolan biasa, misalnya "geser pengingat jadi jam 7 malam", "jeda dulu 3 hari", "rencananya diringanin dong", atau "pakai bahasa Jawa ya".
+
+## Promo
+Tulis promo di `data/promo.txt` (lokasi bisa diganti lewat `FILE_PROMO`). File dibaca ulang setiap kali dipakai, jadi tidak perlu restart.
+
+```
+# baris berawalan # diabaikan
+sampai: 2027-01-31
+diskon 20% di gym partner
+```
+
+- Tulis sebagai potongan kalimat, karena akan disambung ke "lagi ada ...".
+- `sampai:` opsional. Promo mati sendiri setelah tanggal itu. Tanggal yang salah format membuat promo dianggap tidak ada.
+- Kalau file kosong atau tidak ada, Esti tidak menyebut promo sama sekali.
+- Kalau ada, ajakan cek status WhatsApp dikirim 10 sampai 40 menit setelah obrolan selesai, maksimal sekali sehari, jam 08:00 sampai 21:00 waktu user. Tidak dikirim kalau user sedang sakit, sedih, izin, jeda, atau sudah membalas `stop promo`.
+- Detail promonya tetap diunggah manual ke status WhatsApp nomor bot.
+
+## Video Note Sambutan
+Simpan video di `data/video-sambutan.mp4` (lokasi bisa diganti lewat `VIDEO_SAMBUTAN`). Selama filenya belum ada, langkah ini dilewati.
+
+- Format: MP4 (H.264 + AAC), rasio 1:1, maksimal 60 detik.
+- `ffmpeg` perlu terpasang di server supaya video punya gambar pratinjau (`sudo apt install ffmpeg`).
+- Dikirim sekali per user baru. Kalau gagal terkirim, balasan teksnya tetap jalan.
 
 ## Cara Menjalankan
 
@@ -72,4 +104,5 @@ Selain itu semuanya lewat obrolan biasa, misalnya "geser pengingat jadi jam 7 ma
 
 ## Catatan Data
 - Database SQLite ada di `data/energi-sehat.db` (bisa diganti lewat `DB_PATH`). Migrasi skema berjalan otomatis saat start, dan DB lama dicadangkan dulu ke `data/backups/`.
+- Folder `data/` tidak ikut Git, jadi `promo.txt` dan `video-sambutan.mp4` ditaruh langsung di server.
 - Jam di kolom jadwal adalah **jam lokal user** sesuai `profil.zona_waktu` (default WIB). Tugas harian (cek kendor, rekap mingguan) memakai jam WIB dari `.env`.
