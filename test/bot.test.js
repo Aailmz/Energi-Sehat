@@ -1993,7 +1993,8 @@ test('jadwal: pengingat yang jamnya hari ini sudah lewat ditandai di STATE dan h
   // Jadwal yang masih akan datang hari ini tidak diberi tanda
   if (jamMenitWIB() < '23:59') {
     const nanti = await tools.tambah_jadwal({ nama_rutinitas: 'Tidur', hari_pola: 'setiap_hari', jam_wib: '23:59' }, { jid });
-    assert.equal(nanti.catatan, undefined);
+    assert.doesNotMatch(nanti.catatan, /sudah lewat/);
+    assert.match(nanti.catatan, /23:59 \(hari ini\)/);
     assert.doesNotMatch(buatPromptHarian(store.getUser(jid), store.getJadwalUser(jid), [], [], {}), /23:59 WIB [^\n]*SUDAH LEWAT/);
   }
   store.close();
@@ -2048,5 +2049,40 @@ test('team hore: contoh calon Team Hore netral, tidak menebak status hubungan us
   );
   assert.equal(hasil.ok, true);
   assert.match(hasil.catatan, /jangan sebut istri, suami, atau pacar/);
+  store.close();
+});
+
+test('keselamatan: nyeri dada dikenali walau disebut sisi atau pemiliknya', () => {
+  const { deteksiTandaBahaya } = require('../src/keselamatan');
+  for (const t of ['dada kiriku nyeri banget', 'dada kiri sakit', 'dada saya tiba-tiba sakit', 'dada sebelah kiri terasa berat', 'dadaku nyeri']) {
+    assert.equal(deteksiTandaBahaya(t)[0]?.kode, 'NYERI_DADA', t);
+  }
+  for (const t of ['push up biar dada kencang', 'makan dada ayam, kepala nyeri dikit']) assert.deepEqual(deteksiTandaBahaya(t), [], t);
+});
+
+test('tools: hari pengingat pertama dihitung kode, termasuk kalau jam hari ini sudah lewat', () => {
+  const { catatanPengingatPertama } = require('../src/tools');
+  const rabuSiang = new Date('2026-12-23T12:00:00+07:00');
+  const jadwal = { hari_pola: 'senin,rabu,jumat', jam_wib: '06:00' };
+  assert.match(catatanPengingatPertama([{ ...jadwal, terakhir_terkirim: '2026-12-23' }], 'WIB', rabuSiang), /Jumat.*25.*06:00 \(lusa\)/);
+  assert.match(catatanPengingatPertama([{ ...jadwal, jam_wib: '19:00' }], 'WIB', rabuSiang), /19:00 \(hari ini\)/);
+  assert.equal(catatanPengingatPertama([], 'WIB', rabuSiang), '');
+});
+
+test('agent: teks yang ditulis AI bersamaan dengan tool diberi tahu belum terkirim, supaya sapaannya tidak hilang', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628940@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Hadi', status: 'AKTIF' });
+  let pesanTool = null;
+  const llm = {
+    async panggilChat({ messages }) {
+      pesanTool = messages.find((m) => m.role === 'tool');
+      if (pesanTool) return { choices: [{ message: { role: 'assistant', content: 'Mantap, larinya jadi! Udah aku catat ya.' } }] };
+      const tool_calls = [{ id: 'tc', type: 'function', function: { name: 'catat_log_harian', arguments: JSON.stringify({ kategori: 'olahraga', ringkasan: 'Lari 20 menit' }) } }];
+      return { choices: [{ message: { role: 'assistant', content: 'Mantap! Aku catat dulu ya.', tool_calls } }] };
+    },
+  };
+  await buatAgent({ store, llm }).prosesPesan({ jid, teks: 'tadi lari 20 menit' });
+  assert.match(pesanTool.content, /BELUM terkirim ke user/);
   store.close();
 });
