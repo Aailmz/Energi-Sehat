@@ -8,7 +8,7 @@ const DAFTAR_TANDA_BAHAYA = [
   {
     kode: 'NYERI_DADA',
     label: 'nyeri atau rasa tertekan di dada',
-    pola: /nyeri (?:di )?dada|sakit (?:di )?dada|dada(?:ku)? (?:terasa )?(?:sakit|nyeri|sesak|tertekan|berat|ditekan)/i,
+    pola: /nyeri (?:di )?dada|sakit (?:di )?dada|dada(?:ku|nya)?(?: (?:sebelah |bagian )?(?:kiri|kanan|tengah)(?:ku|nya)?)?(?: (?:aku|saya|gue|gw))? (?:(?:terasa|kerasa|rasanya|agak|tiba-tiba|lagi) )*(?:sakit|nyeri|sesak|tertekan|berat|ditekan)/i,
   },
   {
     kode: 'STROKE',
