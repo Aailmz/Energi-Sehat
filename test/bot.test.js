@@ -2268,8 +2268,9 @@ test('agent: teks yang ditulis AI bersamaan dengan tool diberi tahu belum terkir
   store.close();
 });
 
-// ========== GAYA CHAT SINGKAT ==========
+// ========== GAYA CHAT SINGKAT DAN INISIATIF ==========
 
+const config = require('../src/config');
 const { MAKS_KARAKTER_PARAGRAF, pendekkanParagraf, terjemahkanPilihan } = require('../src/format');
 
 const paragrafKepanjangan = (teks) =>
@@ -2380,5 +2381,68 @@ test('harian: pengingat berikutnya dihitung kode, dan pilihan "Ringanin" harus b
   const llm = llmBerurutan(['Oke, jadi 5 menit aja ya!', { tool: 'perbarui_plan', args: { ringkasan_plan: 'Jalan 5 menit' } }, 'Beres, sekarang jalan 5 menit aja ya!']);
   await buatAgent({ store, llm }).prosesPesan({ jid, teks: '2' });
   assert.equal(store.getUser(jid).plan.ringkasan_plan, 'Jalan 5 menit');
+  store.close();
+});
+
+test('scheduler: Esti mengajak ngobrol duluan sekali sehari, tidak mengulang sebelum dibalas, dan menghormati batasnya', async () => {
+  const buat = (fields = {}) => {
+    const store = buatDb(':memory:');
+    const jid = '628959@s.whatsapp.net';
+    store.updateUser(jid, { nama: 'Hadi', status: 'AKTIF', terakhir_interaksi: '2026-12-22', plan: { ringkasan_plan: 'Jalan', disetujui_pada: '2026-12-20' }, ...fields });
+    store.db.prepare('UPDATE users SET dibuat_pada = ?').run('2026-12-20T00:00:00.000Z');
+    const llm = llmPencatat('Semalam tidurnya nyenyak nggak? 😴\n1. Nyenyak\n2. Kurang');
+    return { store, jid, llm, ...buatSchedulerUji(store, llm) };
+  };
+  const chat = (store, jid, waktu) => {
+    store.tambahHistory(jid, 'user', 'oke');
+    store.db.prepare('UPDATE chat_history SET dibuat_pada = ? WHERE id = (SELECT MAX(id) FROM chat_history)').run(waktu);
+    store.sentuhInteraksi(jid, waktu.slice(0, 10));
+  };
+  // Jalankan sehari penuh tiap 10 menit, kembalikan jam lokal setiap sapaan
+  const sehari = async (u, tgl) => {
+    const jam = [];
+    for (let m = 0; m < 24 * 60; m += 10) {
+      const waktu = new Date(new Date(`${tgl}T00:00:00+07:00`).getTime() + m * 60000);
+      if (await u.scheduler.jalankanInisiatif(waktu)) {
+        jam.push(m / 60);
+        u.store.db.prepare("UPDATE chat_history SET dibuat_pada = ? WHERE id = (SELECT MAX(id) FROM chat_history) AND role = 'assistant'").run(waktu.toISOString());
+      }
+    }
+    return jam;
+  };
+
+  const u = buat();
+  const jam = await sehari(u, '2026-12-23');
+  assert.equal(jam.length, 1);
+  assert.ok(jam[0] >= 10 && jam[0] <= 19);
+  assert.equal((await sehari(u, '2026-12-24')).length, 0); // belum dibalas
+  chat(u.store, u.jid, '2026-12-24T13:30:00.000Z');
+  assert.equal((await sehari(u, '2026-12-25')).length, 1);
+  assert.match(u.llm.panggilan[0].messages[0].content, /BUKAN pengingat/);
+
+  assert.equal((await sehari(buat({ plan: { ringkasan_plan: 'Jalan', disetujui_pada: '2026-12-23' } }), '2026-12-23')).length, 0); // baru mulai hari ini
+  assert.equal((await sehari(buat({ jeda_mulai: '2026-12-22', jeda_sampai: '2026-12-30' }), '2026-12-23')).length, 0);
+  assert.equal((await sehari(buat({ profil: { _tanpa_inisiatif: true } }), '2026-12-23')).length, 0);
+  const izin = buat();
+  izin.store.catatLogHarian(izin.jid, { tanggal: '2026-12-23', kategori: 'izin', ringkasan: 'sakit' });
+  assert.equal((await sehari(izin, '2026-12-23')).length, 0);
+  const semula = config.chat.jamInisiatif;
+  config.chat.jamInisiatif = null;
+  assert.equal((await sehari(buat(), '2026-12-23')).length, 0);
+  config.chat.jamInisiatif = semula;
+});
+
+test('tools: user bisa menolak dichat duluan tanpa mematikan pengingat', async () => {
+  const { TOOLS_HARIAN, buatEksekutorTools } = require('../src/tools');
+  const store = buatDb(':memory:');
+  const jid = '628960@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Hadi', status: 'AKTIF' });
+  assert.ok(TOOLS_HARIAN.some((t) => t.function.name === 'atur_pesan_otomatis'));
+  const tools = buatEksekutorTools(store);
+  assert.equal((await tools.atur_pesan_otomatis({}, { jid })).ok, false);
+  await tools.atur_pesan_otomatis({ ngobrol_duluan: false }, { jid });
+  assert.equal(store.getUser(jid).profil._tanpa_inisiatif, true);
+  await tools.atur_pesan_otomatis({ ngobrol_duluan: true }, { jid });
+  assert.equal(store.getUser(jid).profil._tanpa_inisiatif, false);
   store.close();
 });
