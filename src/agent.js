@@ -5,6 +5,10 @@ const { deteksiTandaBahaya, blokTandaBahaya } = require('./keselamatan');
 const { tanggalHariIniISO, selisihHariISO, zonaUser } = require('./waktu');
 
 const MAX_TOOL_ITERATIONS = 6;
+// Teks yang ditulis AI bersamaan dengan panggilan tool tidak ikut terkirim; tanpa catatan ini AI mengira sudah
+// menyapa/mengapresiasi, lalu balasan finalnya mulai dari tengah
+const infoTeksBelumTerkirim = (teks) =>
+  `Tulisanmu ini BELUM terkirim ke user: "${teks.slice(0, 600)}". Tulis balasan utuh dari awal: buka dengan inti tulisan itu (apresiasi atau tanggapan hangatnya), baru lanjutkan. Jangan bilang ada yang belum terkirim.`;
 const TOOL_PENCATAT = new Set([
   'catat_log_harian',
   'ubah_log',
@@ -441,10 +445,11 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, ekstraktor = null, jam 
         return { isi };
       }
 
+      const teksTertahan = rapikanJawaban(pesanAi.content);
       for (const tc of pesanAi.tool_calls) {
         const hasil = await eksekusiToolCall(tc, konteks);
         if (hasil?.ok) toolSukses.add(tc.function?.name);
-        messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(hasil) });
+        messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(teksTertahan ? { ...hasil, info_pengiriman: infoTeksBelumTerkirim(teksTertahan) } : hasil) });
       }
     }
 
