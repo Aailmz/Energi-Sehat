@@ -121,12 +121,12 @@ test('agent: sapaan pertama Esti dari Energi Sehat, sebut manfaat & privasi, lal
 
   const jid = '6280001@s.whatsapp.net';
   const balasan = await agent.prosesPesan({ jid, teks: 'p', namaPengirim: '~Budi 🔥' });
-  assert.equal(balasan.length, 3); // 3 bubble terpisah
-  assert.match(balasan[0], /\*Esti\* dari \*Energi Sehat\*/);
-  assert.match(balasan[1], /voice note/i);
-  assert.match(balasan[1], /hapus/i);
+  assert.equal(balasan.length, 2);
+  assert.match(balasan[0], /\*Esti\*, asisten AI dari \*Energi Sehat\*/);
+  assert.match(balasan[0], /rencana ringan/);
+  assert.match(balasan[1], /hapus data/i);
   assert.doesNotMatch(balasan.join(' '), /10.15 menit/);
-  assert.match(balasan[2], /Mas Budi, Mbak Budi/);
+  assert.match(balasan[1], /Mas Budi, Mbak Budi/);
   assert.equal(store.getHistory(jid).length, 2);
 
   // pushName hanya petunjuk, belum dipakai sebagai nama resmi
@@ -228,10 +228,7 @@ test('keselamatan: tanda bahaya terdeteksi dan instruksi keselamatan ikut ke pro
 
 test('agent: pecahBubble pisah paragraf jadi bubble WA dan gabung judul daftar', () => {
   const bubbles = pecahBubble('Paragraf satu.\n\nParagraf dua.\n\nJadwal:\n\n1. Pagi\n2. Sore');
-  assert.equal(bubbles.length, 3);
-  assert.equal(bubbles[0], 'Paragraf satu.');
-  assert.equal(bubbles[1], 'Paragraf dua.');
-  assert.match(bubbles[2], /Jadwal:\n1\. Pagi/);
+  assert.deepEqual(bubbles, ['Paragraf satu.', 'Paragraf dua.\n\nJadwal:\n1. Pagi\n2. Sore']);
 });
 
 test('format: rentang angka tidak berubah jadi koma, judul markdown dibuang', () => {
@@ -247,10 +244,10 @@ test('format: daftar poin berjarak baris kosong tetap 1 bubble dan jumlah bubble
   const daftar = pecahBubble('Ini tipsnya:\n\n- Minum air\n\n- Jalan 10 menit\n\n- Tidur sebelum jam 23');
   assert.deepEqual(daftar, ['Ini tipsnya:\n- Minum air\n- Jalan 10 menit\n- Tidur sebelum jam 23']);
 
-  // Maksimal 3 bubble, paragraf berlebih digabung merata (bukan ditumpuk semua di bubble terakhir)
+  // Maksimal 2 bubble, paragraf berlebih digabung merata (bukan ditumpuk semua di bubble terakhir)
   const banyak = pecahBubble('Satu.\n\nDua.\n\nTiga.\n\nEmpat.\n\nLima.\n\nEnam.');
-  assert.deepEqual(banyak, ['Satu.\n\nDua.', 'Tiga.\n\nEmpat.', 'Lima.\n\nEnam.']);
-  assert.deepEqual(pecahBubble('A.\n\nB.\n\nC.\n\nD. Gimana, sreg?'), ['A.', 'B.', 'C.\n\nD. Gimana, sreg?']);
+  assert.deepEqual(banyak, ['Satu.\n\nDua.\n\nTiga.', 'Empat.\n\nLima.\n\nEnam.']);
+  assert.deepEqual(pecahBubble('A.\n\nB.\n\nC.\n\nD. Gimana, sreg?'), ['A.\n\nB.', 'C.\n\nD. Gimana, sreg?']);
   assert.deepEqual(pecahBubble('A.\n\nB.\n\nC.', 1), ['A.\n\nB.\n\nC.']);
 });
 
@@ -264,6 +261,13 @@ test('prompt: flag internal berawalan _ tidak bocor ke prompt', () => {
 test('agent: 3 tahap onboarding (GRILL_ME -> REFLEKSI -> SUSUN_RENCANA)', () => {
   const userKurang = { profil: { kesibukan: 'kerja laptop', kondisi_fisik_dan_cedera: 'aman' } };
   assert.equal(tentukanTahapOnboarding(userKurang, [], 'kerja'), 'GRILL_ME');
+  // Kenalan singkat: sapaan, nama, satu cerita, lalu di pesan ke-4 program ditawarkan walau profilnya belum lengkap
+  const u = (...isi) => isi.map((content) => ({ role: 'user', content }));
+  assert.equal(tentukanTahapOnboarding(userKurang, u('halo', 'Mirza'), 'pengen kurus'), 'GRILL_ME');
+  assert.equal(tentukanTahapOnboarding(userKurang, u('halo', 'Mirza', 'pengen kurus'), 'kerja laptop'), 'REFLEKSI');
+  // Belum ada bahan sama sekali: ditunggu sedikit lebih lama, tapi tidak selamanya
+  assert.equal(tentukanTahapOnboarding({ profil: {} }, u('halo', 'Mirza', 'hehe'), 'iya'), 'GRILL_ME');
+  assert.equal(tentukanTahapOnboarding({ profil: {} }, u('halo', 'Mirza', 'hehe', 'iya', 'oke'), 'sip'), 'REFLEKSI');
 
   const userLengkap = {
     profil: {
@@ -278,18 +282,6 @@ test('agent: 3 tahap onboarding (GRILL_ME -> REFLEKSI -> SUSUN_RENCANA)', () => 
   const userSudahRefleksi = { profil: { ...userLengkap.profil, _sudah_refleksi: true } };
   assert.equal(tentukanTahapOnboarding(userSudahRefleksi, [], 'mau benahi jam tidur dulu'), 'SUSUN_RENCANA');
 
-  // Pengaman anti-stuck: setelah 6 giliran substantif tetap masuk REFLEKSI meski 1 field belum terisi
-  const historyPanjang = [
-    { role: 'user', content: 'p' },
-    { role: 'user', content: 'Mirza' },
-    { role: 'user', content: 'kerja laptop' },
-    { role: 'user', content: 'tidur random' },
-    { role: 'user', content: 'makan biasa' },
-    { role: 'user', content: 'tinggal di komplek' },
-    { role: 'user', content: 'suka main game' },
-  ];
-  assert.equal(tentukanTahapOnboarding(userKurang, historyPanjang, 'iya'), 'REFLEKSI');
-  assert.equal(tentukanTahapOnboarding(userKurang, historyPanjang, 'aku mau coba deh'), 'SUSUN_RENCANA');
 });
 
 test('db: pastikanUser selalu mengisi GAYA_BAHASA_DEFAULT terbaru secara eksplisit', () => {
@@ -1219,7 +1211,7 @@ test('tools: perbarui_plan hanya mengubah bagian yang dikirim dan menggabung det
   store.close();
 });
 
-test('kartu rencana: ringkas, pakai panggilan, hari mudah dibaca, dan tanpa tanda pisah panjang', () => {
+test('kartu rencana: poin singkat, pakai panggilan, hari mudah dibaca, dan tanpa tanda pisah panjang', () => {
   const { buatKartuRencana } = require('../src/kartu');
   const { hariPolaKeTeks } = require('../src/waktu');
   const kartu = buatKartuRencana(
@@ -1230,7 +1222,7 @@ test('kartu rencana: ringkas, pakai panggilan, hari mudah dibaca, dan tanpa tand
         ringkasan_plan: 'Jalan pagi bertahap',
         detail_program: { fokus_utama: 'Jalan pagi low-impact', takaran_dan_langkah: '15 menit, naik 5 menit tiap minggu', plan_b: 'Jalan di tempat kalau hujan' },
         kebiasaan_pendukung: ['Minum air setelah bangun'],
-        catatan_keamanan: 'Berhenti kalau lutut nyeri',
+        catatan_keamanan: 'Berhenti kalau lutut nyeri. Istirahatkan dua hari lalu cek lagi.',
       },
     },
     [
@@ -1239,20 +1231,22 @@ test('kartu rencana: ringkas, pakai panggilan, hari mudah dibaca, dan tanpa tand
     ],
   );
   assert.match(kartu, /^📋 \*Rencana Mas Andi\*/);
-  assert.match(kartu, /\*Fokus:\* Jalan pagi low-impact/);
+  assert.match(kartu, /🎯 Jalan pagi low-impact/);
   assert.match(kartu, /\*Plan B:\* Jalan di tempat/);
-  assert.match(kartu, /- Minum air setelah bangun/);
-  assert.match(kartu, /\*Perhatikan:\* Berhenti kalau lutut nyeri/);
-  assert.match(kartu, /- 06:00 WIB, Senin, Rabu & Jumat: Jalan pagi/);
-  assert.match(kartu, /- 21:00 WIB, tiap hari: Siap-siap tidur/);
+  assert.match(kartu, /⚠️ Berhenti kalau lutut nyeri\n/); // cukup kalimat pertama
+  assert.match(kartu, /06:00 WIB, Senin, Rabu & Jumat: Jalan pagi/);
+  assert.match(kartu, /21:00 WIB, tiap hari: Siap-siap tidur/);
+  assert.doesNotMatch(kartu, /naik 5 menit tiap minggu|Minum air setelah bangun|Istirahatkan/); // detail hanya kalau diminta
   assert.doesNotMatch(kartu, /[—–]/);
   assert.equal(hariPolaKeTeks('akhir_pekan'), 'Sabtu & Minggu');
   assert.equal(hariPolaKeTeks('hari_kerja'), 'Senin-Jumat');
 
+  assert.match(buatKartuRencana({ plan: { ringkasan_plan: 'Jalan', detail_program: { plan_b: 'Capek? 5 menit aja. Boleh di rumah.' } } }), /Plan B:\* Capek\? 5 menit aja\n/);
+
   // Tanpa detail program: tetap ada fokus dari ringkasan, tanpa bagian kosong
   const minimal = buatKartuRencana({ nama: 'Budi', profil: {}, plan: { ringkasan_plan: 'Kurangi gula' } }, []);
-  assert.match(minimal, /\*Fokus:\* Kurangi gula/);
-  assert.doesNotMatch(minimal, /Plan B|Pengingat|undefined|null/);
+  assert.match(minimal, /🎯 Kurangi gula/);
+  assert.doesNotMatch(minimal, /Plan B|⏰|⚠️|undefined|null/);
 });
 
 test('agent: kartu rencana ikut masuk riwayat obrolan supaya AI tahu apa yang sudah dilihat user', async () => {
@@ -1286,9 +1280,9 @@ test('agent: kartu rencana ikut masuk riwayat obrolan supaya AI tahu apa yang su
   };
   const agent = buatAgent({ store, llm });
   const balasan = await agent.prosesPesan({ jid, teks: 'oke setuju' });
-  assert.equal(balasan.length, 3); // kartu rencana, balasan AI, undangan siap terusin
+  assert.equal(balasan.length, 2); // kartu rencana, balasan AI
   assert.match(balasan[0], /Rencana Budi/);
-  assert.match(balasan[2], /HORE-BUDI-/);
+  assert.doesNotMatch(balasan.join(' '), /HORE-/); // undangan menunggu user bilang mau
   const riwayatAi = store.getHistory(jid).filter((h) => h.role === 'assistant').at(-1).content;
   assert.match(riwayatAi, /Rencana Budi[\s\S]*Team Hore/);
   store.close();
@@ -1306,7 +1300,7 @@ test('agent: hapus data minta konfirmasi dulu, lalu menghapus semua data setelah
 
   const konfirmasi = await agent.prosesPesan({ jid, teks: 'Tolong hapus semua data saya' });
   assert.match(konfirmasi.join('\n'), /YA HAPUS/);
-  assert.match(konfirmasi.join('\n'), /nggak bisa dibatalkan/);
+  assert.match(konfirmasi.join('\n'), /hilang permanen/);
   assert.ok(store.getUser(jid)); // belum dihapus sebelum dikonfirmasi
 
   const selesai = await agent.prosesPesan({ jid, teks: 'Ya, hapus!' });
@@ -1551,7 +1545,7 @@ test('scheduler: sapa lembut member yang mulai sepi, sekali per masa sepi, dan t
   store.updateUser(jid, { jeda_sampai: null, terakhir_sapa_kendor: null });
   const gagal = buatSchedulerUji(store, { panggilChat: async () => { throw new Error('down'); } });
   assert.equal(await gagal.scheduler.jalankanSapaKendor(nanti(10)), 1);
-  assert.match(gagal.terkirim[0].pesan, /jeda dulu/);
+  assert.match(gagal.terkirim[0].pesan, /1\. Mulai lagi\n2\. Jeda dulu/);
   store.close();
 });
 
@@ -2001,7 +1995,7 @@ test('jadwal: pengingat yang jamnya hari ini sudah lewat ditandai di STATE dan h
   store.close();
 });
 
-test('agent: kartu rencana ikut dihitung, total balasan tetap maksimal 3 bubble', async () => {
+test('agent: kartu rencana ikut dihitung, total balasan tetap maksimal 2 bubble', async () => {
   const store = buatDb(':memory:');
   const jid = '628911@s.whatsapp.net';
   store.updateUser(jid, { nama: 'Dimas', profil: { jenis_kelamin: 'L', kondisi_fisik_dan_cedera: 'aman', _tahap: 'SUSUN_RENCANA' } });
@@ -2010,10 +2004,9 @@ test('agent: kartu rencana ikut dihitung, total balasan tetap maksimal 3 bubble'
     'Sip, rencananya udah tersimpan ya.\n\nRingkasannya ada di atas.\n\nOh ya, mau ajak satu orang jadi Team Hore?\n\nAtau nanti dulu juga boleh.',
   ]);
   const balasan = await buatAgent({ store, llm }).prosesPesan({ jid, teks: 'oke setuju, kunci aja' });
-  assert.equal(balasan.length, 3);
+  assert.equal(balasan.length, 2);
   assert.match(balasan[0], /Rencana Dimas/);
   assert.match(balasan[1], /Team Hore\?\n\nAtau nanti dulu/);
-  assert.match(balasan[2], /wa\.me\/|HORE-DIMAS-/); // undangan siap terusin selalu paling akhir
   store.close();
 });
 
@@ -2074,7 +2067,7 @@ test('team hore: satu undangan dipakai banyak orang tanpa saling menggeser, klik
   assert.match(notif[1].pesan, /Satu orang/); // nama toko tidak dipakai sebagai nama orang
 
   const ulang = await agent.prosesPesan({ jid: a, teks, namaPengirim: 'Siti 🔥' });
-  assert.match(ulang[0], /udah tercatat/);
+  assert.match(ulang[0], /udah jadi \*Team Hore\*/);
   assert.equal(notif.length, 2);
   store.close();
 });
@@ -2120,9 +2113,9 @@ test('team hore: kenalan, kartu kontak, info komunitas, lalu mulai program sendi
   const [relasi] = store.getMemberYangDidukung(sup);
   assert.equal(relasi.nama_supporter, 'Siti');
   assert.equal(relasi.hubungan, 'adik');
-  assert.match(kenalan[0], /simpan nomorku/);
-  assert.match(kenalan[1].kontak.nama, /Energi Sehat/);
-  assert.match(kenalan[2], /Salam kenal/);
+  assert.equal(kenalan.length, 2);
+  assert.match(kenalan[0].kontak.nama, /Energi Sehat/);
+  assert.match(kenalan[1], /^👆 Simpan nomorku[\s\S]*Salam kenal/);
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(disimpan, [{ jid: sup, nama: 'Siti (Energi Sehat)' }]);
 
@@ -2168,7 +2161,7 @@ test('agent: kartu kontak dikirim sekali setelah user membalas sapaan, tapi tida
   assert.ok(bahaya.every((p) => typeof p === 'string'));
   const kedua = await agent.prosesPesan({ jid, teks: 'Bang Hadi' });
   assert.equal(kedua.filter((p) => p.kontak).length, 1);
-  assert.equal(kedua.length, 3);
+  assert.equal(kedua.length, 2);
   const ketiga = await agent.prosesPesan({ jid, teks: 'pengen lari 5K' });
   assert.equal(ketiga.filter((p) => p.kontak).length, 0);
   store.close();
@@ -2218,19 +2211,19 @@ test('scheduler: undangan yang belum dipakai diingatkan sekali saja, dan tidak k
   store.updateUser(sendiri, { nama: 'Hadi', status: 'AKTIF', plan });
   store.updateUser(punya, { nama: 'Rudi', status: 'AKTIF', plan });
   store.aktivasiTeamHore(store.buatUndanganTeamHore(punya).kode_undangan, sup, 'Siti');
-  const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat('Terusin undangan di bawah ya.'));
+  const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat('Mau aku buatin undangannya?\n1. Mau\n2. Nggak dulu'));
   assert.equal(await scheduler.jalankanIngatUndangan(hariIni), 1);
   assert.equal(await scheduler.jalankanIngatUndangan(hariIni), 0);
-  assert.deepEqual(terkirim.map((t) => t.jid), [sendiri, sendiri]);
-  assert.match(terkirim[1].pesan, /HORE-HADI-/);
+  assert.deepEqual(terkirim.map((t) => t.jid), [sendiri]);
+  assert.doesNotMatch(terkirim[0].pesan, /HORE-/); // ditanya dulu, undangannya menyusul kalau dia mau
   store.close();
 });
 
-test('prompt: Team Hore diarahkan tanpa tanya nama, klaim produk dilarang, dan info internal Elowrie tidak bocor', () => {
+test('prompt: Team Hore ditanya dulu tanpa tanya nama, klaim produk dilarang, dan info internal Elowrie tidak bocor', () => {
   const { buatPromptOnboarding, buatPromptTeamHore, buatPromptHarian } = require('../src/prompts');
   const { TOOLS_ONBOARDING, TOOLS_HARIAN } = require('../src/tools');
   const user = { nama: 'Hadi', status: 'AKTIF', gaya_bahasa: 'santai', profil: {}, plan: {} };
-  assert.match(buatPromptOnboarding(user), /minimal 2 orang terdekat[\s\S]*JANGAN menanyakan nama atau hubungan/);
+  assert.match(buatPromptOnboarding(user), /TANYA DULU[\s\S]*JANGAN menanyakan nama atau hubungan/);
   for (const t of [...TOOLS_ONBOARDING, ...TOOLS_HARIAN].filter((x) => x.function.name === 'buat_undangan_team_hore')) {
     assert.deepEqual(t.function.parameters.properties, {});
   }
@@ -2272,6 +2265,76 @@ test('agent: teks yang ditulis AI bersamaan dengan tool diberi tahu belum terkir
   };
   await buatAgent({ store, llm }).prosesPesan({ jid, teks: 'tadi lari 20 menit' });
   assert.match(pesanTool.content, /BELUM terkirim ke user/);
+  store.close();
+});
+
+// ========== GAYA CHAT SINGKAT ==========
+
+const { MAKS_KARAKTER_PARAGRAF, pendekkanParagraf, terjemahkanPilihan } = require('../src/format');
+
+const paragrafKepanjangan = (teks) =>
+  teks.split(/\n\s*\n/).flatMap((p) => (p.includes('https://') ? p.split('\n').filter((b) => !b.includes('https://')) : [p])).filter((p) => p.length > MAKS_KARAKTER_PARAGRAF + 5);
+
+test('format: paragraf panjang dipecah di batas kalimat, emoji ikut kalimatnya, daftar dan singkatan tidak rusak', () => {
+  const panjang = 'Mantap, Bang Hadi! 🎉 Lari 20 menit pagi tadi udah kecatat, modal bagus buat target 5K. Kata dr. Budi istirahat juga penting. Besok jalan santai 10 menit aja ya 💪';
+  const hasil = pendekkanParagraf(panjang).split('\n\n');
+  assert.ok(hasil.length >= 2);
+  assert.ok(hasil.every((p) => p.length <= MAKS_KARAKTER_PARAGRAF));
+  assert.match(hasil[0], /^Mantap, Bang Hadi! 🎉/);
+  assert.equal(hasil.join(' '), panjang); // tidak ada kata yang hilang
+  assert.ok(!hasil.some((p) => p.endsWith('dr.')));
+  assert.deepEqual(
+    pendekkanParagraf('Pengingat pertama datang hari ini, *Rabu 23 Des jam 16:00*, jadi bentar lagi 😄 Targetnya tetap 3x seminggu ya, kalau ada yang bolong santai aja.').split('\n\n').length,
+    2,
+  );
+
+  const daftar = `Ini usulanku ya, aku bikin seringan mungkin biar gampang dijalanin:\n- Jalan cepat 15 menit keliling komplek\n- 3x seminggu\n- Capek? 5 menit aja`;
+  assert.equal(pendekkanParagraf(daftar), daftar);
+  // Pilihan bernomor selalu menempel ke pertanyaannya
+  assert.deepEqual(pecahBubble('Siap!\n\nMau aku bikinin?\n\n1. Mau\n2. Nanti dulu'), ['Siap!', 'Mau aku bikinin?\n1. Mau\n2. Nanti dulu']);
+});
+
+test('format: balasan angka diterjemahkan ke pilihannya, angka biasa tidak diutak-atik', () => {
+  const tanya = 'Cocok nggak?\n1. Cocok\n2. Ringanin lagi\n3. Jelasin dulu';
+  for (const [masuk, keluar] of [['1', '1. Cocok'], ['2.', '2. Ringanin lagi'], ['3️⃣', '3. Jelasin dulu'], ['no 2 aja', '2. Ringanin lagi'], ['4', '4'], ['130/90', '130/90'], ['2 gelas', '2 gelas']]) {
+    assert.equal(terjemahkanPilihan(masuk, [tanya]), keluar, masuk);
+  }
+  assert.equal(terjemahkanPilihan('1', ['🎁 Lagi ada promo', tanya]), '1. Cocok'); // info promo menyela setelah pertanyaan
+  assert.equal(terjemahkanPilihan('1', []), '1');
+});
+
+test('agent: "1" sampai ke AI sebagai pilihannya, dan undangan baru terkirim setelah user mau', async () => {
+  const store = buatDb(':memory:');
+  const jid = '628950@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Hadi', status: 'AKTIF' });
+  store.tambahHistory(jid, 'user', 'oke setuju');
+  store.tambahHistory(jid, 'assistant', 'Mau ajak orang terdekat jadi Team Hore?\n1. Mau\n2. Nanti dulu');
+  const pesan = [];
+  // AI lupa memanggil tool di percobaan pertama: harus ditegur, bukan dibiarkan menjanjikan undangan kosong
+  const berurutan = llmBerurutan(['Sip! Undangannya di bawah ini, terusin ya 👇', { tool: 'buat_undangan_team_hore', args: {} }, 'Sip! Terusin pesan di bawah ke 2 orang ya 👇']);
+  const llm = { panggilChat: (arg) => { pesan.push(arg.messages.map((m) => m.content)); return berurutan.panggilChat(arg); } };
+  const balasan = await buatAgent({ store, llm }).prosesPesan({ jid, teks: '1' });
+  assert.equal(pesan[0].at(-1), '1. Mau');
+  assert.equal(balasan.length, 2);
+  assert.match(balasan[1], /HORE-HADI-/);
+  store.close();
+});
+
+test('teks bawaan: semua paragraf muat 3 baris HP dan setiap balasan maksimal 2 bubble', async () => {
+  const { buatTemplateUndanganTeamHore } = require('../src/tools');
+  const { buatTeksInfoKomunitas, buatTeksChannelMember, buatAjakanSimpanNomor } = require('../src/komunitas');
+  const { buatSambutanPertama } = require('../src/agent');
+  const store = buatDb(':memory:');
+  const [member, sup, lain] = ['628951', '628952', '628953'].map((n) => `${n}@s.whatsapp.net`);
+  store.updateUser(member, { nama: 'Hadi', status: 'AKTIF' });
+  store.updateUser(lain, { nama: 'Rudi', status: 'AKTIF' });
+  const kode = store.buatUndanganTeamHore(member).kode_undangan;
+  const agent = buatAgent({ store, llm: llmTakBolehDipanggil() });
+  const balasan = [buatSambutanPertama({ profil: { nama_wa: 'Bagaskara' } }), buatSambutanPertama({ profil: {} })];
+  for (const [jid, teks] of [[sup, kode], [sup, kode], [lain, kode], [sup, 'mulai'], [member, 'hapus data']]) balasan.push(await agent.prosesPesan({ jid, teks }));
+  for (const b of balasan) assert.ok(b.length <= 2, b.join(' | '));
+  const lepas = [buatTemplateUndanganTeamHore('Bagaskara', 'HORE-X-1'), buatTeksInfoKomunitas(), buatTeksChannelMember(), buatAjakanSimpanNomor().teks];
+  for (const t of [...balasan.flat(), ...lepas]) assert.deepEqual(paragrafKepanjangan(t), [], t);
   store.close();
 });
 
