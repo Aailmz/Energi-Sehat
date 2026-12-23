@@ -2,6 +2,8 @@ node_modules/
 .env
 auth_session/
 data/
+# Dokumen internal klien (rencana bisnis, harga pokok, investor): jangan pernah ikut ter-push
+konteks/
 backups/
 logs/
 *.db
