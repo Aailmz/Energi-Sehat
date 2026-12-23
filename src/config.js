@@ -14,6 +14,8 @@ const config = {
   // Nama persona pendamping (hanya disebut di sapaan pembuka)
   personaName: (process.env.BOT_PERSONA_NAME || 'Esti').trim(),
   botPhoneNumber: String(process.env.BOT_PHONE_NUMBER || '').replace(/\D/g, ''),
+  // Channel WhatsApp komunitas (kosongkan CHANNEL_URL= di .env untuk mematikan)
+  channelUrl: (process.env.CHANNEL_URL ?? 'https://whatsapp.com/channel/0029VbEeIgd8fewlcf9GAH3t').trim(),
 
   ai: {
     apiKey: process.env.AI_API_KEY || '',
@@ -34,11 +36,17 @@ const config = {
     jedaBalasMs: Math.max(0, Number(process.env.JEDA_BALAS_DETIK ?? 3)) * 1000,
     maxFileBytes: Math.max(1, Number(process.env.MAX_FILE_MB || 10)) * 1024 * 1024,
     maxHistory: 24,
+    // User yang diam lebih dari ini tidak dikirimi pengingat & rekap lagi sampai dia membalas
+    batasHariDiam: Math.max(1, Number(process.env.BATAS_HARI_DIAM || 7)),
+    // Jeda acak antar pesan otomatis supaya kiriman tidak meledak bersamaan
+    jedaKirimOtomatisMs: [1500, 4000],
   },
 
   teamHore: {
     batasHariKendor: Math.max(1, Number(process.env.BATAS_HARI_KENDOR || 3)),
     cooldownAlertHari: Math.max(1, Number(process.env.COOLDOWN_ALERT_HARI || 4)),
+    // Kabar kendor ke Team Hore maksimal sekian kali per masa sepi
+    maksAlertKendor: Math.max(1, Number(process.env.MAKS_ALERT_KENDOR || 2)),
     jamCekKendorWib: process.env.JAM_CEK_KENDOR_WIB || '20:30',
     jamRekapMingguanWib: process.env.JAM_REKAP_MINGGUAN_WIB || '19:30',
   },

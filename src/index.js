@@ -27,6 +27,7 @@ async function main() {
     store,
     llm,
     kirimNotifKeJid: kirimPesan,
+    simpanKontak: (jid, nama) => wa.simpanKontak(jid, nama),
     ekstraktor: buatEkstraktorProfil({ llm, store }),
   });
 
@@ -39,6 +40,7 @@ async function main() {
     store,
     llm,
     kirimPesan,
+    jedaKirimMs: config.chat.jedaKirimOtomatisMs,
   });
 
   console.log(`🚀 Menjalankan ${config.botName}`);

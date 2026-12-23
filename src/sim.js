@@ -132,7 +132,8 @@ async function main() {
 
       for (let i = 0; i < balasan.length; i++) {
         const tag = balasan.length > 1 ? ` [${i + 1}/${balasan.length}]` : '';
-        console.log(`\n💬 [${config.botName}${tag}]\n${balasan[i]}`);
+        const isi = typeof balasan[i] === 'string' ? balasan[i] : `[Kartu kontak: ${balasan[i].kontak.nama} (+${balasan[i].kontak.nomor})]`;
+        console.log(`\n💬 [${config.botName}${tag}]\n${isi}`);
       }
       console.log('');
 

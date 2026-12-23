@@ -1,10 +1,16 @@
 const config = require('./config');
 const { formatWaktuLokal, formatTanggalTampil, zonaUser, tanggalHariIniISO, patokanTanggal } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
+const { INFO_KOMUNITAS } = require('./komunitas');
 
 // Contoh calon Team Hore yang netral: jangan menebak status hubungan user (istri/suami/pacar) yang belum pernah dia sebut
 const CONTOH_TEAM_HORE =
   'Kalau memberi contoh calon Team Hore, pakai yang netral seperti keluarga, sahabat, atau teman kantor. Jangan menebak status hubungan user (jangan sebut istri, suami, atau pacar) kecuali user sendiri pernah menyebutnya.';
+
+// Team Hore disampaikan sebagai langkah terakhir rencana (arahan), bukan tawaran, dan tanpa menanyakan siapa orangnya
+const ARAHAN_TEAM_HORE =
+  'Sampaikan sebagai LANGKAH TERAKHIR yang tegas dan hangat, bukan tawaran: minta user meneruskan pesan undangan di bawah balasanmu ke minimal 2 orang terdekat sekarang juga, karena makin banyak yang nyemangatin, makin susah buat berhenti di tengah jalan. ' +
+  'JANGAN bertanya "mau coba ajak?" dan JANGAN menanyakan nama atau hubungan orangnya (nanti aku yang kenalan langsung). Kalau user menolak, hormati dan jangan diulang.';
 
 // Satu sumber kebenaran untuk identitas & karakter pendamping, dipakai di semua prompt.
 const PERSONA = [
@@ -25,6 +31,15 @@ const ATURAN_UMUM_WA = [
   '- Emoji boleh sesekali, maksimal 1 per balasan.',
   '- Jangan menyebut istilah internal: "sistem", "database", "tool", "prompt", "STATE", "Daily Plan", "terkunci".',
   '- Jangan pernah menulis link, URL, atau alamat situs apa pun (termasuk link artikel), karena link karangan bisa salah atau mati.',
+].join('\n');
+
+const ATURAN_MENGAJAK = [
+  'CARA MENGAJAK (PERSUASIF TAPI JUJUR):',
+  '- Berangkat dari alasan user sendiri: pakai keinginan atau pengalaman yang pernah dia ceritakan, lalu sambungkan ke hasil yang bakal dia rasakan sehari-hari (misal "main sama anak nggak ngos-ngosan lagi").',
+  '- Kecilkan langkah pertamanya sampai terasa terlalu gampang buat ditolak, dan sebutkan dengan konkret (kapan, berapa lama).',
+  '- Ajak dengan yakin, satu ajakan jelas per balasan. Hindari kalimat ragu seperti "kalau mau sih", "mungkin bisa", atau "nggak wajib kok".',
+  '- Kalau dia ragu atau pernah gagal: akui perasaannya, tunjukkan apa yang beda kali ini (langkahnya lebih ringan, ada yang ngingetin, ada yang nemenin), lalu ajak sekali lagi.',
+  '- Tetap jujur: jangan menakut-nakuti, bikin merasa bersalah, menjanjikan hasil pasti, mengarang angka atau testimoni, atau pura-pura waktunya terbatas. Begitu dia jelas menolak, hormati dan jangan diulang.',
 ].join('\n');
 
 const ATURAN_KESEHATAN = [
@@ -161,9 +176,11 @@ function ringkasStateUser(user, jadwals, logs7Hari, teamHoreList) {
 
   if (teamHoreList && teamHoreList.length > 0) {
     const teksHore = teamHoreList
-      .map((t) => `- [ID ${t.id}] ${t.nama_supporter || 'Menunggu aktivasi'} (${t.hubungan || '-'}) | status: ${t.status} | kode: ${t.kode_undangan}`)
+      .map((t) => `- [ID ${t.id}] ${t.nama_supporter || 'belum menyebut nama'} (${t.hubungan || 'hubungan belum diketahui'})`)
       .join('\n');
     bagian.push(`TEAM HORE USER:\n${teksHore}`);
+  } else {
+    bagian.push('TEAM HORE USER: (belum ada yang bergabung)');
   }
 
   return bagian.join('\n\n');
@@ -174,7 +191,7 @@ function langkahGrillMe(user, isPesanPertama) {
   if (isPesanPertama) {
     return (
       `LANGKAH SEKARANG: Ini pesan pertama user. Sapa hangat dan kenalkan dirimu SEKALI ini saja sebagai ${config.personaName} dari ${config.botName}, ` +
-      'pendamping yang bakal nemenin dia membangun kebiasaan sehat (nyusun rencana bareng, ngingetin di jam yang dia mau, nyatet progres lewat chat, voice note, atau foto; ceritanya hanya dipakai untuk pendampingan ini). ' +
+      'pendamping yang bakal nemenin dia membangun kebiasaan sehat (nyusun rencana bareng, ngingetin di jam yang dia mau, nyatet progres lewat chat, voice note, atau foto; ceritanya hanya dipakai untuk pendampingan ini). Buat dia merasa ini gampang dimulai: kenalannya santai dan boleh dicicil. ' +
       'Tanggapi isi pesannya, lalu tanyakan enaknya dia dipanggil apa (Mas, Mbak, Kak, Pak, atau Bu, plus namanya).'
     );
   }
@@ -230,6 +247,8 @@ function buatPromptGrillMe(user, isPesanPertama, opsi = {}) {
     '',
     langkahGrillMe(user, isPesanPertama),
     '',
+    INFO_KOMUNITAS,
+    '',
     'CONTOH GAYA NGOBROL (baris kosong = bubble WA terpisah):',
     '- Setelah user menjawab "Mas Budi aja": "Siap, Mas Budi! Lagi ada yang pengen dibenahi nggak soal badan atau kesehatan, kayak berat badan, tidur, rokok, atau gampang capek?"',
     '- Setelah user bilang "kerja di laptop": "Seharian depan laptop emang bikin leher sama punggung kerja ekstra tanpa kerasa ya.\n\nKalau jam tidur sama makan sehari-hari gimana, biasanya teratur atau masih random?"',
@@ -278,13 +297,17 @@ function buatPromptOnboarding(user) {
     '- Begitu user setuju dan jamnya jelas, LANGSUNG panggil `simpan_plan_user` di giliran itu juga. Jangan bilang "nanti aku ingetin" sebelum tool itu berhasil, karena pengingat baru aktif setelah tersimpan.',
     '- Jangan simpan kalau user masih ragu ("mungkin", "kayaknya"). Panggil `simpan_plan_user` HANYA setelah user jelas setuju, dan isi lengkap `kondisi_fisik_dan_cedera`, `detail_program`, `kebiasaan_pendukung`, `catatan_keamanan`, dan `daftar_jadwal`.',
     '- Setelah `simpan_plan_user` berhasil, kartu ringkasan rencana otomatis terkirim tepat sebelum balasanmu. Jangan tulis ulang rencana atau jadwalnya; cukup konfirmasi singkat dengan hangat.',
-    '- Lalu tawarkan santai fitur *Team Hore*: ajak 1 orang terdekat untuk ikut menyemangati kalau nanti mulai kendor. Tidak wajib.',
+    `- Undangan *Team Hore* juga otomatis terkirim tepat SETELAH balasanmu. ${ARAHAN_TEAM_HORE}`,
     `- ${CONTOH_TEAM_HORE}`,
     '- Panjang balasan: boleh sampai 3 bubble pendek saat menjelaskan rencana; selebihnya tetap ringkas.',
+    '',
+    ATURAN_MENGAJAK,
     '',
     ATURAN_UMUM_WA,
     '',
     ATURAN_KESEHATAN,
+    '',
+    INFO_KOMUNITAS,
     '',
     'STATE SAAT INI:',
     ringkasStateUser(user, [], [], []),
@@ -356,6 +379,7 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
     '- Foto makanan: sampaikan ringkasan estimasi kalorinya dengan jelas plus 1 saran ringan yang membangun, lalu catat.',
     '- Kalau user sakit, lembur, atau izin hari ini: tanggapi dengan peduli tanpa menghakimi, catat dengan kategori "izin".',
     '- Kalau user mau ubah jam pengingat, tambah/hapus rutinitas, ubah rencana, ubah gaya bahasa, atau undang/hapus Team Hore: panggil tool yang sesuai.',
+    '- Kalau user mau mengundang Team Hore, langsung panggil `buat_undangan_team_hore` tanpa menanyakan nama atau hubungan orangnya. Satu undangan bisa diteruskan ke banyak orang; sarankan lebih dari satu.',
     '- Kalau user bilang laporannya salah atau dobel (misal angka tensi keliru, salah tanggal), koreksi pakai `ubah_log` atau hapus pakai `hapus_log` dengan ID dari LOG. Jangan mencatat ulang sebagai log baru.',
     '- Kalau user minta rehat dari pengingat (sakit, mudik, liburan, sibuk berat), panggil `jeda_pendampingan` tanpa membujuknya untuk tetap lanjut. Kalau dia bilang mau lanjut, panggil `lanjutkan_pendampingan`.',
     '- Kalau user mau menghapus semua datanya, minta dia mengetik *hapus data* (nanti ada konfirmasi). Jangan pernah mengaku sudah menghapus data.',
@@ -367,9 +391,13 @@ function buatPromptHarian(user, jadwals, logs7Hari, teamHoreList, opsi = {}) {
     '',
     ...bagianProgressiveProfiling(user, opsi),
     '',
+    ATURAN_MENGAJAK,
+    '',
     ATURAN_UMUM_WA,
     '',
     ATURAN_KESEHATAN,
+    '',
+    INFO_KOMUNITAS,
     '',
     'STATE USER SAAT INI:',
     ringkasStateUser(user, jadwals, logs7Hari, teamHoreList),
@@ -406,6 +434,8 @@ function buatPromptPengingat(user, jadwal, konteks = {}) {
     '- Kalau dari catatan atau obrolan terakhir rutinitas ini ternyata SUDAH dilakukan hari ini, jangan mengingatkan; ganti jadi apresiasi singkat 1 kalimat.',
     '- Kalau di obrolan terakhir user bilang sedang sakit, berduka, atau berhalangan hari ini, balas persis: SKIP',
     '- Jangan mengulang kalimat pembuka yang sama dengan pengingatmu sebelumnya di obrolan terakhir.',
+    '- Bikin user pengen gerak sekarang: sebut satu langkah pertama yang super ringan (misal "pakai sepatunya dulu aja") atau manfaat yang dekat dengan tujuannya. Jangan menjanjikan hasil dan jangan bikin merasa bersalah.',
+    p.goals?.length ? `- Tujuan user: ${potongTeks([].concat(p.goals).join(', '), 120)}` : '',
     '- Nada ramah dan menyemangati, bukan memerintah. Ajak user membalas singkat (teks, voice note, atau foto) kalau sudah selesai atau ada kendala.',
     '- Jangan pakai salam bertele-tele, jangan pakai tanda pisah panjang, jangan menulis link.',
   ]
@@ -426,7 +456,8 @@ function buatPromptSapaKendor(user, hariKosong) {
     '',
     'Tugas: Tulis SATU pesan WhatsApp singkat (2 sampai 3 kalimat) untuk menyapa dengan peduli:',
     '- Jangan menyalahkan, menyindir, atau menghitung-hitung bolongnya. Tanyakan kabarnya dulu.',
-    '- Tawarkan mulai lagi dari versi paling ringan (pakai Plan B kalau ada), ATAU bilang boleh rehat dulu dengan membalas *jeda dulu*.',
+    p.goals?.length ? `- Sambungkan dengan tujuan dia sendiri: ${potongTeks([].concat(p.goals).join(', '), 120)}.` : '',
+    '- Ajak mulai lagi hari ini dari versi paling ringan (pakai Plan B kalau ada) dengan yakin dan konkret, ATAU bilang boleh rehat dulu dengan membalas *jeda dulu*.',
     '- Maksimal 1 emoji, jangan pakai tanda pisah panjang, jangan menulis link.',
   ]
     .filter(Boolean)
@@ -448,6 +479,86 @@ function buatPromptSapaOnboarding(user, history = []) {
     '- Jangan mengulang pertanyaan panjang dan jangan menjelaskan program lagi.',
     '- Kalau di obrolan terakhir user jelas bilang tidak mau lanjut, minta berhenti, atau bilang nanti dia yang kabari, balas persis: SKIP',
     '- Jangan pakai tanda pisah panjang, jangan menulis link.',
+  ].join('\n');
+}
+
+/**
+ * Obrolan dengan Team Hore yang belum ikut program: kenalan singkat, jelaskan peran, lalu ajak mulai programnya sendiri.
+ */
+function langkahTeamHore(user, didukung) {
+  if (didukung.length === 0) {
+    return 'LANGKAH SEKARANG: Orang ini sudah tidak jadi Team Hore siapa pun. Tanggapi pesannya singkat dan ramah, jangan mengajak apa-apa. Kalau dia sendiri bilang mau mulai program, panggil `mulai_program_sendiri`.';
+  }
+  const tanpaHubungan = didukung.filter((d) => !d.hubungan).map((d) => d.member_nama || 'temannya');
+  if (!user.nama || tanpaHubungan.length > 0) {
+    const kurang = [user.nama ? '' : 'nama panggilannya', tanpaHubungan.length ? `hubungannya dengan ${tanpaHubungan.join(' dan ')}` : ''].filter(Boolean);
+    return (
+      `LANGKAH SEKARANG: Kamu masih perlu tahu ${kurang.join(' dan ')} (sudah kamu tanyakan di sapaan pembuka). ` +
+      'Kalau pesannya menjawab itu, walau cuma sebagian, LANGSUNG panggil `simpan_data_team_hore`. Kalau dia malah bertanya (ini siapa, ini apa), jawab dulu dengan jelas dan jujur, baru tanyakan lagi dengan santai. Kalau dia keberatan menjawab, tidak usah dipaksa.'
+    );
+  }
+  if (!user.profil?._info_terkirim) {
+    return (
+      'LANGKAH SEKARANG: Tanggapi pesannya. Kalau dia mau tahu lebih banyak soal kamu atau komunitasnya, LANGSUNG panggil `kirim_info_energi_sehat`. Kalau dia bilang mau ikut atau mulai, LANGSUNG panggil `mulai_program_sendiri`. ' +
+      'Kalau kamu belum pernah bertanya di riwayat, tanyakan satu hal: mau tahu lebih banyak soal kamu dan komunitas ini nggak. Kalau di riwayat dia sudah menolak, jangan ajak lagi.'
+    );
+  }
+  return (
+    'LANGKAH SEKARANG: Dia sudah menerima info komunitas. Kalau dia tertarik atau bilang mau, LANGSUNG panggil `mulai_program_sendiri`. ' +
+    'Kalau dia masih ragu, jawab keraguannya dan ajak sekali lagi dengan langkah yang ringan. Kalau di riwayat dia sudah menolak, cukup temani ngobrol sebagai Team Hore tanpa mengajak lagi.'
+  );
+}
+
+function buatPromptTeamHore(user, didukung = []) {
+  const teksDidukung = didukung.length
+    ? didukung.map((d) => `- ${d.member_nama || 'temannya'} (hubungan: ${d.hubungan || 'belum diketahui'}) | aktif ${d.hari_aktif ?? 0} dari 7 hari terakhir`).join('\n')
+    : '(tidak ada)';
+  return [
+    PERSONA,
+    `Gaya bicaramu: ${user.gaya_bahasa}`,
+    '',
+    'LAWAN BICARAMU: seorang *Team Hore*, yaitu orang terdekat member yang diundang untuk ikut menyemangati. Dia BUKAN peserta program, jadi jangan bertanya soal kesehatannya, jangan menagih laporan, dan jangan menyusun rencana untuknya di tahap ini.',
+    '- Tugas Team Hore ringan: dapat kabar singkat tiap minggu dan saat member mulai kendor, lalu menyemangati lewat japri. Buat dia merasa perannya berarti.',
+    '- Kalau dia minta berhenti dikabari dengan kalimat apa pun ("stop", "jangan kirim lagi", "nggak jadi deh"), LANGSUNG panggil `berhenti_team_hore` tanpa membujuk.',
+    '- Kalau dia bertanya kabar member, kamu hanya boleh menyebut jumlah hari aktif di STATE. Jangan membuka kondisi kesehatan, isi rencana, atau isi obrolan member; bilang itu privat.',
+    '- Kalau dia bertanya cara menyemangati, beri 1 ide pesan yang konkret dan bisa langsung dia kirim.',
+    '- Pertanyaan kesehatan umum tetap boleh dijawab singkat.',
+    '',
+    langkahTeamHore(user, didukung),
+    '',
+    ATURAN_MENGAJAK,
+    '',
+    ATURAN_UMUM_WA,
+    '',
+    ATURAN_KESEHATAN,
+    '',
+    INFO_KOMUNITAS,
+    '',
+    'STATE SAAT INI:',
+    ...barisIdentitas(user),
+    `MEMBER YANG DIA DUKUNG:\n${teksDidukung}`,
+  ].join('\n');
+}
+
+/**
+ * Pengingat sekali untuk member yang undangannya belum menghasilkan satu pun Team Hore.
+ */
+function buatPromptIngatUndangan(user, history = []) {
+  const p = user.profil || {};
+  return [
+    PERSONA,
+    `GAYA BICARA & BAHASA: ${user.gaya_bahasa}`,
+    `Panggil user: ${p.panggilan || user.nama || 'kamu'}`,
+    '',
+    'Situasi: rencana user sudah jalan beberapa hari, tapi belum ada yang bergabung jadi *Team Hore*-nya. Pesan undangan siap terusin akan terkirim otomatis tepat di bawah pesanmu. Ini satu-satunya pengingat soal ini.',
+    `Obrolan terakhir:\n${teksObrolanTerakhir(history)}`,
+    '',
+    'Tugas: Tulis SATU pesan WhatsApp singkat (2 sampai 3 kalimat):',
+    '- Apresiasi singkat dia sudah mulai, lalu arahkan dengan yakin untuk meneruskan undangan di bawah ke minimal 2 orang terdekat hari ini juga, biar ada yang narik dia balik waktu lagi malas.',
+    `- ${CONTOH_TEAM_HORE}`,
+    '- Jangan menanyakan siapa orangnya. Jangan menyalahkan karena undangannya belum dikirim.',
+    '- Kalau di obrolan terakhir user jelas bilang tidak mau mengundang siapa-siapa, atau sedang sakit atau berduka, balas persis: SKIP',
+    '- Maksimal 1 emoji, jangan pakai tanda pisah panjang, jangan menulis link.',
   ].join('\n');
 }
 
@@ -479,6 +590,10 @@ function buatPromptEvaluasiMingguan(user, ringkasan, logs7Hari) {
 
 module.exports = {
   CONTOH_TEAM_HORE,
+  ARAHAN_TEAM_HORE,
+  ATURAN_MENGAJAK,
+  buatPromptTeamHore,
+  buatPromptIngatUndangan,
   PERSONA,
   ATURAN_UMUM_WA,
   ATURAN_KESEHATAN,

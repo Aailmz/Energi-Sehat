@@ -44,6 +44,19 @@ function jidDiizinkan(jidIdentitas, key = {}, whitelist = config.whitelistJids) 
   });
 }
 
+/**
+ * Ubah pesan keluar (teks atau { kontak }) jadi konten Baileys. Nomor di kartu kontak memakai nomor akun yang
+ * sedang tersambung, supaya tidak salah walau BOT_PHONE_NUMBER di .env belum diperbarui.
+ */
+function susunKontenWa(pesan, idBot = '') {
+  if (typeof pesan === 'string') return { text: pesan };
+  const { nama, organisasi, nomor: nomorConfig } = pesan.kontak;
+  const nomor = String(idBot).endsWith('@s.whatsapp.net') ? String(idBot).split('@')[0].split(':')[0] : nomorConfig;
+  if (!nomor) return { text: `Simpan nomor ini dengan nama *${nama}* ya.` };
+  const vcard = ['BEGIN:VCARD', 'VERSION:3.0', `FN:${nama}`, `ORG:${organisasi};`, `TEL;type=CELL;type=VOICE;waid=${nomor}:+${nomor}`, 'END:VCARD'].join('\n');
+  return { contacts: { displayName: nama, contacts: [{ displayName: nama, vcard }] } };
+}
+
 function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
   let sock = null;
   let sedangTutup = false;
@@ -62,9 +75,17 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
     return antrean.get(jid);
   }
 
-  async function kirimPesan(jid, teks) {
+  async function kirimPesan(jid, pesan) {
     if (!sock) throw new Error('Koneksi WhatsApp belum siap.');
-    await sock.sendMessage(jid, { text: teks });
+    await sock.sendMessage(jid, susunKontenWa(pesan, sock.user?.id));
+  }
+
+  /**
+   * Simpan nomor user ke kontak akun bot. Status WA hanya sampai ke orang yang nomornya ada di kontak pengirim.
+   */
+  async function simpanKontak(jid, nama) {
+    if (!sock || !jid.endsWith('@s.whatsapp.net')) return;
+    await sock.addOrEditContact(jid, { fullName: nama, firstName: nama, saveOnPrimaryAddressbook: true });
   }
 
   async function setPresence(jid, status) {
@@ -99,7 +120,7 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
     for (let i = 0; i < pesan.length; i++) {
       if (i > 0) {
         await setPresence(jid, 'composing');
-        const jedaKetik = Math.min(1300, Math.max(650, pesan[i].length * 8));
+        const jedaKetik = Math.min(1300, Math.max(650, (pesan[i].length || 0) * 8));
         await new Promise((r) => setTimeout(r, jedaKetik));
       }
       await kirimPesan(jid, pesan[i]);
@@ -290,6 +311,7 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
   return {
     hubungkan,
     kirimPesan,
+    simpanKontak,
     tutup,
     // Diekspos untuk pengujian antrean tanpa koneksi WA sungguhan
     _uji: {
@@ -301,4 +323,4 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
   };
 }
 
-module.exports = { buatKoneksiWa, tentukanJidIdentitas, jidDiizinkan };
+module.exports = { buatKoneksiWa, susunKontenWa, tentukanJidIdentitas, jidDiizinkan };

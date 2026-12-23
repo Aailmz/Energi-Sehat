@@ -15,7 +15,8 @@ const {
 } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { buatKartuRencana } = require('./kartu');
-const { CONTOH_TEAM_HORE } = require('./prompts');
+const { CONTOH_TEAM_HORE, ARAHAN_TEAM_HORE } = require('./prompts');
+const { buatTeksInfoKomunitas } = require('./komunitas');
 
 const SATU_HARI_MS = 24 * 60 * 60 * 1000;
 
@@ -66,6 +67,31 @@ const fn = (name, description, properties = {}, required = []) => ({
     },
   },
 });
+
+const TOOL_UNDANGAN = fn(
+  'buat_undangan_team_hore',
+  'Kirim pesan undangan Team Hore siap terusin. Satu undangan bisa diteruskan ke banyak orang, jadi panggil langsung tanpa menanyakan nama atau hubungan calon Team Hore.',
+);
+
+const TOOL_INFO_KOMUNITAS = fn(
+  'kirim_info_energi_sehat',
+  'Kirim teks resmi tentang komunitas Energi Sehat & Elowrie beserta link channel WhatsApp-nya. Panggil saat user ingin tahu soal komunitas, Elowrie, partner, promo, atau channel.',
+);
+
+// Obrolan dengan Team Hore yang belum ikut program
+const TOOLS_TEAM_HORE = [
+  fn(
+    'simpan_data_team_hore',
+    'Simpan nama dan hubungan Team Hore dengan member yang dia dukung, begitu dia menyebutnya (boleh salah satu dulu).',
+    {
+      nama: { type: 'string', description: 'Nama atau panggilan yang dia sebut sendiri, misal "Siti" atau "Mbak Siti". Kosongkan kalau belum disebut.' },
+      hubungan: { type: 'string', description: 'Hubungannya dengan member sesuai kata dia sendiri, misal "kakak", "sahabat", "teman kantor". Kosongkan kalau belum disebut.' },
+    },
+  ),
+  TOOL_INFO_KOMUNITAS,
+  fn('mulai_program_sendiri', 'Daftarkan Team Hore ini untuk didampingi dengan programnya sendiri. Panggil begitu dia bilang mau ikut atau mulai.'),
+  fn('berhenti_team_hore', 'Hentikan semua kabar Team Hore untuk orang ini. Panggil begitu dia minta berhenti dikabari dengan kalimat apa pun.'),
+];
 
 const SCHEMA_JADWAL_ITEM = {
   type: 'object',
@@ -311,14 +337,8 @@ const TOOLS_ONBOARDING = [
     },
     ['ringkasan_plan', 'daftar_jadwal'],
   ),
-  fn(
-    'buat_undangan_team_hore',
-    'Buat kode undangan dan template pesan WhatsApp siap forward untuk mengundang kawan/saudara menjadi Team Hore.',
-    {
-      nama_supporter: { type: 'string', description: 'Nama calon Team Hore jika disebutkan user.' },
-      hubungan: { type: 'string', description: 'Hubungan dengan user sesuai kata user sendiri, misal "kakak", "sahabat", "teman kantor".' },
-    },
-  ),
+  TOOL_UNDANGAN,
+  TOOL_INFO_KOMUNITAS,
 ];
 
 const TOOLS_HARIAN = [
@@ -422,14 +442,8 @@ const TOOLS_HARIAN = [
     },
     ['gaya_bahasa'],
   ),
-  fn(
-    'buat_undangan_team_hore',
-    'Buat kode undangan dan template pesan WhatsApp siap forward untuk mengundang Team Hore baru.',
-    {
-      nama_supporter: { type: 'string', description: 'Nama calon Team Hore jika disebutkan.' },
-      hubungan: { type: 'string', description: 'Hubungan dengan user sesuai kata user sendiri, misal "kakak", "sahabat", "teman kantor".' },
-    },
-  ),
+  TOOL_UNDANGAN,
+  TOOL_INFO_KOMUNITAS,
   fn(
     'nonaktifkan_team_hore',
     'Hapus/nonaktifkan relasi Team Hore berdasarkan ID yang terlihat di STATE.',
@@ -441,15 +455,15 @@ const TOOLS_HARIAN = [
 ];
 
 function buatTemplateUndanganTeamHore(namaMember, kodeUndangan, botPhone = config.botPhoneNumber) {
-  const teksPraIsi = encodeURIComponent(`Halo, saya mau jadi Team Hore untuk ${namaMember || 'teman saya'} (${kodeUndangan})`);
+  const teksPraIsi = encodeURIComponent(`Halo ${config.personaName}, aku siap jadi Team Hore-nya ${namaMember || 'temanku'}! (${kodeUndangan})`);
   const linkWa = botPhone
     ? `https://wa.me/${botPhone}?text=${teksPraIsi}`
-    : `(Simpan nomor bot ini lalu kirim pesan: Halo, saya Team Hore ${kodeUndangan})`;
+    : `(kirim pesan ini ke nomor ${config.personaName}: Aku siap jadi Team Hore ${kodeUndangan})`;
 
   return [
-    `Halo! Aku lagi mulai jaga pola hidup sehat bareng *${config.botName}*.`,
-    `Boleh minta tolong jadi *Team Hore*-ku nggak? Gampang kok, nanti dari nomor ini bakal dikabarin singkat kalau aku lagi rajin atau mulai kendor biar kamu bisa japri nyemangatin aku.`,
-    `Kalau berkenan, tinggal klik link ini terus langsung kirim ya:\n${linkWa}`,
+    'Halo! Aku lagi serius mulai hidup lebih sehat, dan aku butuh kamu 🙏',
+    `Jadi *Team Hore*-ku ya! Kamu nggak perlu ikut olahraga atau diet. Nanti ${config.personaName}, asisten AI dari *${config.botName}*, cuma ngabarin singkat kalau aku lagi rajin atau mulai kendor. Satu chat semangat dari kamu udah berarti banget buat aku.`,
+    `Tinggal klik link ini, terus langsung kirim pesannya. Nggak sampai semenit:\n${linkWa}`,
   ].join('\n\n');
 }
 
@@ -615,6 +629,34 @@ function tentukanRentangJeda(args = {}) {
   return { mulai, sampai: JEDA_TANPA_BATAS };
 }
 
+/**
+ * Taruh undangan siap terusin di antrean pesan tambahan (sekali per giliran), dikirim tepat setelah balasan AI.
+ */
+function lampirkanUndangan(store, ctx) {
+  const undangan = store.buatUndanganTeamHore(ctx.jid, { batasHariKendor: config.teamHore.batasHariKendor });
+  if (!ctx.pesanTambahan) ctx.pesanTambahan = [];
+  if (!ctx.undanganTerlampir) {
+    ctx.pesanTambahan.push(buatTemplateUndanganTeamHore(store.getUser(ctx.jid)?.nama, undangan.kode_undangan));
+    ctx.undanganTerlampir = true;
+  }
+  return undangan;
+}
+
+/**
+ * Pindahkan Team Hore menjadi member baru. Riwayat obrolannya dimulai dari nol supaya giliran sebagai Team Hore
+ * tidak dihitung sebagai sesi kenalan; nama yang sudah diketahui tetap terbawa.
+ */
+function mulaiProgramSendiri(store, jid) {
+  store.resetHistory(jid);
+  return store.updateUser(jid, { status: 'ONBOARDING', terakhir_interaksi: tanggalHariIniISO() });
+}
+
+function hentikanTeamHore(store, jid) {
+  const didukung = store.getMemberYangDidukung(jid);
+  for (const rel of didukung) store.nonaktifkanTeamHore(rel.id, jid);
+  return didukung.map((d) => d.member_nama || 'temanmu');
+}
+
 function buatEksekutorTools(store) {
   async function simpanProfilHelper(args, ctx) {
     const updated = terapkanUpdateProfil(store, ctx.jid, args);
@@ -699,6 +741,9 @@ function buatEksekutorTools(store) {
       // Kartu ringkasan rencana dikirim otomatis sebelum balasan AI (mudah disimpan/di-pin user)
       if (!ctx.pesanSebelum) ctx.pesanSebelum = [];
       ctx.pesanSebelum.push(buatKartuRencana(userBaru, jadwals));
+      lampirkanUndangan(store, ctx);
+      // Orang yang dia dukung adalah calon Team Hore paling pas: saling jaga
+      const didukung = store.getMemberYangDidukung(ctx.jid).map((d) => d.member_nama).filter(Boolean);
       return {
         ok: true,
         status: 'AKTIF',
@@ -708,7 +753,10 @@ function buatEksekutorTools(store) {
           catatanJadwalLewat(jadwals, zonaUser(userBaru)) +
           catatanPengingatPertama(jadwals, zonaUser(userBaru)) +
           'Kartu ringkasan rencana (fokus, langkah, Plan B, jadwal pengingat) otomatis terkirim tepat SEBELUM balasanmu. ' +
-          'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"), lalu tawarkan Team Hore. Kartunya sudah makan 1 bubble, jadi balasanmu maksimal 2 paragraf pendek. ' + CONTOH_TEAM_HORE,
+          'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"). Undangan Team Hore siap terusin juga otomatis terkirim tepat SETELAH balasanmu. ' +
+          `${ARAHAN_TEAM_HORE} ` +
+          (didukung.length ? `User ini sendiri Team Hore-nya ${didukung.join(' dan ')}, jadi arahkan supaya ${didukung[0]} jadi orang pertama yang dia kirimi, biar saling jaga. ` : '') +
+          `Balasanmu maksimal 2 paragraf pendek. ${CONTOH_TEAM_HORE}`,
       };
     },
 
@@ -836,20 +884,68 @@ function buatEksekutorTools(store) {
     },
 
     async buat_undangan_team_hore(args, ctx) {
-      const user = store.pastikanUser(ctx.jid);
-      const undangan = store.buatUndanganTeamHore(ctx.jid, {
-        namaSupporter: args.nama_supporter || null,
-        hubungan: args.hubungan || null,
-        batasHariKendor: config.teamHore.batasHariKendor,
-      });
-      const templatePesan = buatTemplateUndanganTeamHore(user.nama, undangan.kode_undangan);
-      // Simpan di konteks agar lapisan WA bisa mengirimnya sebagai pesan terpisah (mudah di-forward)
-      if (!ctx.pesanTambahan) ctx.pesanTambahan = [];
-      ctx.pesanTambahan.push(templatePesan);
+      lampirkanUndangan(store, ctx);
       return {
         ok: true,
-        kode_undangan: undangan.kode_undangan,
-        catatan: 'Template pesan siap forward akan dikirim terpisah tepat setelah balasanmu. Beri tahu user untuk meneruskan pesan di bawah ini ke calon Team Hore-nya.',
+        catatan:
+          'Pesan undangan siap terusin otomatis terkirim tepat setelah balasanmu. Minta user meneruskannya ke minimal 2 orang terdekat sekarang juga; satu undangan ini bisa dipakai banyak orang. ' +
+          'Jangan menanyakan nama atau hubungan orangnya.',
+      };
+    },
+
+    async kirim_info_energi_sehat(args, ctx) {
+      if (!ctx.pesanSebelum) ctx.pesanSebelum = [];
+      if (!ctx.infoTerlampir) {
+        ctx.pesanSebelum.push(buatTeksInfoKomunitas());
+        ctx.infoTerlampir = true;
+      }
+      const user = store.updateUser(ctx.jid, { profil: { _info_terkirim: true, _channel_terkirim: true } });
+      return {
+        ok: true,
+        catatan:
+          'Teks info dan link channel otomatis terkirim tepat SEBELUM balasanmu, jadi jangan diulang. ' +
+          (user.status === 'SUPPORTER'
+            ? 'Balas 1 sampai 2 kalimat: ajak dia dengan yakin untuk mulai programnya sendiri hari ini, sebut langkah pertamanya cuma ngobrol santai sebentar soal kesehariannya, lalu tanya siap mulai sekarang atau tidak.'
+            : 'Balas 1 sampai 2 kalimat yang menyambung lagi ke obrolan kalian.'),
+      };
+    },
+
+    async simpan_data_team_hore(args, ctx) {
+      const nama = teksTerisi(args.nama) ? args.nama.trim() : null;
+      const hubungan = teksTerisi(args.hubungan) ? args.hubungan.trim().slice(0, 60) : null;
+      if (!nama && !hubungan) return { ok: false, error: 'DATA_KOSONG: isi `nama` atau `hubungan` yang benar-benar dia sebut.' };
+      const user = nama ? terapkanUpdateProfil(store, ctx.jid, { nama, panggilan: nama }) : store.getUser(ctx.jid);
+      const relasi = store.setDataSupporter(ctx.jid, { nama: nama ? user.nama : null, hubungan });
+      const kurang = [user.nama ? '' : 'nama', relasi.some((r) => !r.hubungan) ? 'hubungan' : ''].filter(Boolean);
+      const namaMember = relasi.map((r) => r.member_nama || 'temannya').join(' dan ');
+      return {
+        ok: true,
+        nama: user.nama,
+        hubungan,
+        catatan: kurang.length
+          ? `Tersimpan. Masih kurang: ${kurang.join(' dan ')}. Tanyakan itu dengan santai.`
+          : `Tersimpan. Balas maksimal 2 paragraf pendek: (1) sapa dengan namanya dan bilang tugasnya ringan: kamu kabari singkat tiap minggu dan kalau ${namaMember} mulai kendor, dia tinggal kirim satu chat semangat, dan boleh bilang berhenti kapan saja; ` +
+            '(2) tanya SATU hal: mau tahu lebih banyak soal kamu dan komunitas ini nggak, buat dirinya sendiri juga.',
+      };
+    },
+
+    async mulai_program_sendiri(args, ctx) {
+      const user = store.getUser(ctx.jid);
+      if (user?.status !== 'SUPPORTER') return { ok: false, error: 'SUDAH_TERDAFTAR: orang ini sudah punya pendampingan sendiri.' };
+      mulaiProgramSendiri(store, ctx.jid);
+      return {
+        ok: true,
+        catatan:
+          'Dia resmi mulai. Sambut keputusannya dengan semangat dalam 1 kalimat, bilang kenalannya santai dan boleh dicicil, lalu tanya SATU hal: apa yang paling pengen dia benahi soal badan atau kebiasaannya (kalau belum dia sebut). ' +
+          (user.nama ? 'Namanya sudah kamu tahu, jangan ditanya lagi.' : 'Tanyakan juga enaknya dia dipanggil apa.'),
+      };
+    },
+
+    async berhenti_team_hore(args, ctx) {
+      const nama = hentikanTeamHore(store, ctx.jid);
+      return {
+        ok: true,
+        catatan: `Kabar soal ${nama.join(' dan ') || 'member'} sudah dihentikan. Konfirmasi singkat, ucapkan terima kasih, dan jangan membujuk. Kalau suatu saat mau balik, dia cukup klik lagi link undangannya.`,
       };
     },
 
@@ -860,13 +956,16 @@ function buatEksekutorTools(store) {
   };
 }
 
-const TOOLS_GRILL_ME = [TOOLS_ONBOARDING[0]];
+const TOOLS_GRILL_ME = [TOOLS_ONBOARDING[0], TOOL_INFO_KOMUNITAS];
 
 module.exports = {
   TOOLS_GRILL_ME,
   TOOLS_ONBOARDING,
   TOOLS_HARIAN,
+  TOOLS_TEAM_HORE,
   buatEksekutorTools,
+  mulaiProgramSendiri,
+  hentikanTeamHore,
   buatTemplateUndanganTeamHore,
   kumpulkanUpdateProfil,
   terapkanUpdateProfil,

@@ -12,14 +12,15 @@ const {
   normalisasiHariPola,
 } = require('./waktu');
 
-const VERSI_SKEMA = 4;
+const VERSI_SKEMA = 5;
 
-// Kolom yang ditambahkan setelah skema awal (v2: jeda pendampingan, v3: penanda sapaan otomatis, v4: jeda terjadwal)
+// Kolom yang ditambahkan setelah skema awal (v2: jeda pendampingan, v3: penanda sapaan otomatis, v4: jeda terjadwal, v5: batas kabar kendor)
 const KOLOM_TAMBAHAN = [
   { tabel: 'users', kolom: 'jeda_sampai', tipe: 'TEXT' },
   { tabel: 'users', kolom: 'terakhir_sapa_kendor', tipe: 'TEXT' },
   { tabel: 'users', kolom: 'terakhir_sapa_onboarding', tipe: 'TEXT' },
   { tabel: 'users', kolom: 'jeda_mulai', tipe: 'TEXT' },
+  { tabel: 'team_hore', kolom: 'jumlah_alert_kendor', tipe: 'INTEGER NOT NULL DEFAULT 0' },
 ];
 
 // Kolom users yang bisa diubah langsung lewat updateUser (whitelist, aman dari injeksi nama kolom)
@@ -444,43 +445,86 @@ function buatDb(lokasiDb) {
 
   // ========== TEAM HORE ==========
 
-  function buatUndanganTeamHore(memberJid, { namaSupporter = null, hubungan = null, batasHariKendor = 3 } = {}) {
+  /**
+   * Satu undangan per member yang bisa diteruskan ke banyak orang. Barisnya tetap PENDING tanpa supporter_jid;
+   * setiap orang yang bergabung mendapat barisnya sendiri (lihat aktivasiTeamHore).
+   */
+  function buatUndanganTeamHore(memberJid, { batasHariKendor = 3 } = {}) {
     const user = pastikanUser(memberJid);
+    const ada = db
+      .prepare("SELECT * FROM team_hore WHERE member_jid = ? AND supporter_jid IS NULL AND status = 'PENDING' ORDER BY id DESC LIMIT 1")
+      .get(memberJid);
+    if (ada) return ada;
+
     let kode = buatKodeUndangan(user.nama);
     while (db.prepare('SELECT 1 FROM team_hore WHERE kode_undangan = ?').get(kode)) {
       kode = buatKodeUndangan(user.nama);
     }
-    const sekarang = new Date().toISOString();
     const info = db.prepare(`
-      INSERT INTO team_hore (kode_undangan, member_jid, nama_supporter, hubungan, status, batas_hari_kendor, dibuat_pada)
-      VALUES (?, ?, ?, ?, 'PENDING', ?, ?)
-    `).run(kode, memberJid, namaSupporter, hubungan, batasHariKendor, sekarang);
+      INSERT INTO team_hore (kode_undangan, member_jid, status, batas_hari_kendor, dibuat_pada)
+      VALUES (?, ?, 'PENDING', ?, ?)
+    `).run(kode, memberJid, batasHariKendor, new Date().toISOString());
     return db.prepare('SELECT * FROM team_hore WHERE id = ?').get(info.lastInsertRowid);
   }
 
+  /**
+   * Gabungkan satu orang ke Team Hore lewat kode undangan. Orang lain yang sudah bergabung tidak tergeser.
+   * `sudahAktif: true` kalau orang ini memang sudah terdaftar (link diklik ulang).
+   */
   function aktivasiTeamHore(kodeUndangan, supporterJid, namaSupporter = null) {
     const kode = String(kodeUndangan || '').trim().toUpperCase();
-    const row = db.prepare('SELECT * FROM team_hore WHERE kode_undangan = ?').get(kode);
-    if (!row) return { ok: false, alasan: 'KODE_TIDAK_DITEMUKAN' };
-    if (row.member_jid === supporterJid) return { ok: false, alasan: 'DIRI_SENDIRI' };
-    if (row.status === 'NONAKTIF') return { ok: false, alasan: 'SUDAH_NONAKTIF' };
+    const undangan = db.prepare('SELECT * FROM team_hore WHERE kode_undangan = ?').get(kode);
+    if (!undangan) return { ok: false, alasan: 'KODE_TIDAK_DITEMUKAN' };
+    if (undangan.member_jid === supporterJid) return { ok: false, alasan: 'DIRI_SENDIRI' };
 
-    const namaFinal = namaSupporter || row.nama_supporter || 'Team Hore';
-    db.prepare(`
-      UPDATE team_hore
-      SET supporter_jid = ?, nama_supporter = ?, status = 'AKTIF'
-      WHERE id = ?
-    `).run(supporterJid, namaFinal, row.id);
+    const member = getUser(undangan.member_jid);
+    const lama = db
+      .prepare("SELECT * FROM team_hore WHERE member_jid = ? AND supporter_jid = ? ORDER BY (status = 'AKTIF') DESC, id DESC LIMIT 1")
+      .get(undangan.member_jid, supporterJid);
+    if (lama?.status === 'AKTIF') return { ok: true, sudahAktif: true, relasi: lama, member };
+    if (undangan.status === 'NONAKTIF') return { ok: false, alasan: 'SUDAH_NONAKTIF' };
 
-    const updated = db.prepare('SELECT * FROM team_hore WHERE id = ?').get(row.id);
-    const member = getUser(row.member_jid);
-    return { ok: true, relasi: updated, member };
+    let id = lama?.id;
+    if (id) {
+      db.prepare(`
+        UPDATE team_hore
+        SET status = 'AKTIF', nama_supporter = COALESCE(?, nama_supporter), terakhir_alert_kendor = NULL, jumlah_alert_kendor = 0
+        WHERE id = ?
+      `).run(namaSupporter, id);
+    } else {
+      // Kode turunan (berisi "/") hanya untuk memenuhi UNIQUE, tidak pernah dikirim ke siapa pun
+      id = db.prepare(`
+        INSERT INTO team_hore (kode_undangan, member_jid, supporter_jid, nama_supporter, status, batas_hari_kendor, dibuat_pada)
+        VALUES (?, ?, ?, ?, 'AKTIF', ?, ?)
+      `).run(`${kode}/${crypto.randomUUID()}`, undangan.member_jid, supporterJid, namaSupporter, undangan.batas_hari_kendor, new Date().toISOString()).lastInsertRowid;
+    }
+    return { ok: true, sudahAktif: false, relasi: db.prepare('SELECT * FROM team_hore WHERE id = ?').get(id), member };
   }
 
+  /**
+   * Simpan nama & hubungan yang disebut supporter sendiri. Hubungan hanya mengisi relasi yang belum punya
+   * (supporter bisa mendukung beberapa member); kalau semua sudah terisi, dianggap koreksi relasi terbaru.
+   */
+  function setDataSupporter(supporterJid, { nama = null, hubungan = null } = {}) {
+    if (nama) {
+      db.prepare("UPDATE team_hore SET nama_supporter = ? WHERE supporter_jid = ? AND status = 'AKTIF'").run(nama, supporterJid);
+    }
+    if (hubungan) {
+      const aktif = getMemberYangDidukung(supporterJid);
+      const kosong = aktif.filter((r) => !r.hubungan);
+      const target = kosong.length > 0 ? kosong : aktif.slice(-1);
+      for (const r of target) db.prepare('UPDATE team_hore SET hubungan = ? WHERE id = ?').run(hubungan, r.id);
+    }
+    return getMemberYangDidukung(supporterJid);
+  }
+
+  /**
+   * Orang-orang yang benar-benar sudah bergabung (undangan yang belum diklik tidak ikut).
+   */
   function getTeamHoreMember(memberJid) {
     return db.prepare(`
       SELECT * FROM team_hore
-      WHERE member_jid = ? AND status != 'NONAKTIF'
+      WHERE member_jid = ? AND supporter_jid IS NOT NULL AND status = 'AKTIF'
       ORDER BY id DESC
     `).all(memberJid);
   }
@@ -491,16 +535,27 @@ function buatDb(lokasiDb) {
       FROM team_hore th
       JOIN users u ON u.jid = th.member_jid
       WHERE th.supporter_jid = ? AND th.status = 'AKTIF'
+      ORDER BY th.id ASC
     `).all(supporterJid);
   }
 
+  /**
+   * Kalau member yang mengeluarkan, link undangan lamanya ikut dimatikan supaya orang itu tidak bisa masuk lagi
+   * (undangan berikutnya otomatis memakai kode baru). Supporter yang berhenti sendiri boleh bergabung lagi.
+   */
   function nonaktifkanTeamHore(id, requesterJid) {
     const info = db.prepare(`
       UPDATE team_hore
       SET status = 'NONAKTIF'
-      WHERE id = ? AND (member_jid = ? OR supporter_jid = ?)
+      WHERE id = ? AND supporter_jid IS NOT NULL AND (member_jid = ? OR supporter_jid = ?)
     `).run(id, requesterJid, requesterJid);
-    return info.changes > 0;
+    if (info.changes === 0) return false;
+    db.prepare(`
+      UPDATE team_hore SET status = 'NONAKTIF'
+      WHERE member_jid = ? AND supporter_jid IS NULL AND status = 'PENDING'
+        AND member_jid = (SELECT member_jid FROM team_hore WHERE id = ?)
+    `).run(requesterJid, id);
+    return true;
   }
 
   function listRelasiTeamHoreAktif() {
@@ -514,8 +569,8 @@ function buatDb(lokasiDb) {
     `).all();
   }
 
-  function tandaiAlertKendorTerkirim(teamHoreId, tanggal = tanggalHariIniISO()) {
-    db.prepare('UPDATE team_hore SET terakhir_alert_kendor = ? WHERE id = ?').run(tanggal, teamHoreId);
+  function tandaiAlertKendorTerkirim(teamHoreId, tanggal = tanggalHariIniISO(), jumlah = 1) {
+    db.prepare('UPDATE team_hore SET terakhir_alert_kendor = ?, jumlah_alert_kendor = ? WHERE id = ?').run(tanggal, jumlah, teamHoreId);
   }
 
   function tandaiUpdateMingguanHoreTerkirim(teamHoreId, tanggal = tanggalHariIniISO()) {
@@ -585,6 +640,7 @@ function buatDb(lokasiDb) {
     hitungRingkasanKonsistensi,
     buatUndanganTeamHore,
     aktivasiTeamHore,
+    setDataSupporter,
     getTeamHoreMember,
     getMemberYangDidukung,
     nonaktifkanTeamHore,
