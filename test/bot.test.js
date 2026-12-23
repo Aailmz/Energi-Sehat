@@ -2268,7 +2268,7 @@ test('agent: teks yang ditulis AI bersamaan dengan tool diberi tahu belum terkir
   store.close();
 });
 
-// ========== GAYA CHAT SINGKAT, PROMO MANUAL, DAN INISIATIF ==========
+// ========== GAYA CHAT SINGKAT, PROMO MANUAL, INISIATIF, DAN VIDEO NOTE ==========
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -2276,7 +2276,7 @@ const path = require('node:path');
 const config = require('../src/config');
 const { MAKS_KARAKTER_PARAGRAF, pendekkanParagraf, terjemahkanPilihan } = require('../src/format');
 
-// Isi sementara file promo untuk satu tes, lalu kembalikan seperti semula
+// Isi sementara file promo/video untuk satu tes, lalu kembalikan seperti semula
 async function denganFile(kunci, isi, jalankan) {
   const semula = config[kunci];
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'esti-'));
@@ -2518,4 +2518,45 @@ test('tools: user bisa menolak dichat duluan atau info promo tanpa mematikan pen
   await tools.atur_pesan_otomatis({ ngobrol_duluan: true }, { jid });
   assert.equal(store.getUser(jid).profil._tanpa_inisiatif, false);
   store.close();
+});
+
+test('video note: dikirim sekali setelah perkenalan kalau filenya ada, kartu kontak menyusul di giliran berikutnya', async () => {
+  const jalan = async (jid) => {
+    const store = buatDb(':memory:');
+    const agent = buatAgent({ store, llm: llmPencatat('Siap! Lagi pengen benahi apa?') });
+    const hasil = [];
+    for (const teks of ['halo', 'Bang Hadi', 'pengen lari 5K', 'kerja depan laptop']) hasil.push(await agent.prosesPesan({ jid, teks }));
+    store.close();
+    assert.ok(hasil.every((b) => b.length <= 2));
+    return hasil.map((b) => b.map((p) => (typeof p === 'string' ? 'teks' : Object.keys(p)[0])).join('+'));
+  };
+  await denganFile('videoSambutan', 'video', async () => assert.deepEqual(await jalan('628961@s.whatsapp.net'), ['teks+teks', 'videoNote+teks', 'kontak+teks', 'teks']));
+  await denganFile('videoSambutan', null, async () => assert.deepEqual(await jalan('628962@s.whatsapp.net'), ['teks+teks', 'kontak+teks', 'teks', 'teks']));
+});
+
+test('video note: library mengirimnya sebagai video note (ptv), dan kegagalannya tidak menahan balasan teks', async () => {
+  const { buatKoneksiWa, susunKontenWa } = require('../src/wa');
+  const { generateWAMessageContent } = require('@whiskeysockets/baileys');
+  await denganFile('videoSambutan', 'bukan video sungguhan', async (file) => {
+    const isi = await generateWAMessageContent(susunKontenWa({ videoNote: file }), { upload: async () => ({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '/x' }) });
+    assert.ok(isi.ptvMessage);
+    assert.equal(isi.ptvMessage.mimetype, 'video/mp4');
+  });
+
+  const terkirim = [];
+  const wa = buatKoneksiWa({ mediaHandler: {}, onPesanSiap: async () => [{ videoNote: '/tidak/ada.mp4' }, 'Halo, salam kenal!'] });
+  wa._uji.pasangSocket({
+    sendMessage: async (jid, konten) => {
+      if (konten.ptv) throw new Error('gagal unggah');
+      terkirim.push(konten.text);
+    },
+    sendPresenceUpdate: async () => {},
+    readMessages: async () => {},
+  });
+  const semula = config.chat.jedaBalasMs;
+  config.chat.jedaBalasMs = 0;
+  await wa._uji.tanganiPesanMasuk({ key: { remoteJid: '628963@s.whatsapp.net', id: 'x' }, message: { conversation: 'halo' } });
+  await tunggu(1200);
+  config.chat.jedaBalasMs = semula;
+  assert.deepEqual(terkirim, ['Halo, salam kenal!']);
 });
