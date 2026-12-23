@@ -2268,10 +2268,27 @@ test('agent: teks yang ditulis AI bersamaan dengan tool diberi tahu belum terkir
   store.close();
 });
 
-// ========== GAYA CHAT SINGKAT DAN INISIATIF ==========
+// ========== GAYA CHAT SINGKAT, PROMO MANUAL, DAN INISIATIF ==========
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const config = require('../src/config');
 const { MAKS_KARAKTER_PARAGRAF, pendekkanParagraf, terjemahkanPilihan } = require('../src/format');
+
+// Isi sementara file promo untuk satu tes, lalu kembalikan seperti semula
+async function denganFile(kunci, isi, jalankan) {
+  const semula = config[kunci];
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'esti-'));
+  config[kunci] = path.join(folder, 'berkas');
+  if (isi !== null) fs.writeFileSync(config[kunci], isi);
+  try {
+    return await jalankan(config[kunci]);
+  } finally {
+    config[kunci] = semula;
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
 
 const paragrafKepanjangan = (teks) =>
   teks.split(/\n\s*\n/).flatMap((p) => (p.includes('https://') ? p.split('\n').filter((b) => !b.includes('https://')) : [p])).filter((p) => p.length > MAKS_KARAKTER_PARAGRAF + 5);
@@ -2324,6 +2341,7 @@ test('agent: "1" sampai ke AI sebagai pilihannya, dan undangan baru terkirim set
 test('teks bawaan: semua paragraf muat 3 baris HP dan setiap balasan maksimal 2 bubble', async () => {
   const { buatTemplateUndanganTeamHore } = require('../src/tools');
   const { buatTeksInfoKomunitas, buatTeksChannelMember, buatAjakanSimpanNomor } = require('../src/komunitas');
+  const { buatTeksPromoPenutup } = require('../src/promo');
   const { buatSambutanPertama } = require('../src/agent');
   const store = buatDb(':memory:');
   const [member, sup, lain] = ['628951', '628952', '628953'].map((n) => `${n}@s.whatsapp.net`);
@@ -2332,9 +2350,9 @@ test('teks bawaan: semua paragraf muat 3 baris HP dan setiap balasan maksimal 2 
   const kode = store.buatUndanganTeamHore(member).kode_undangan;
   const agent = buatAgent({ store, llm: llmTakBolehDipanggil() });
   const balasan = [buatSambutanPertama({ profil: { nama_wa: 'Bagaskara' } }), buatSambutanPertama({ profil: {} })];
-  for (const [jid, teks] of [[sup, kode], [sup, kode], [lain, kode], [sup, 'mulai'], [member, 'hapus data']]) balasan.push(await agent.prosesPesan({ jid, teks }));
+  for (const [jid, teks] of [[sup, kode], [sup, kode], [lain, kode], [sup, 'mulai'], [member, 'hapus data'], [member, 'stop promo']]) balasan.push(await agent.prosesPesan({ jid, teks }));
   for (const b of balasan) assert.ok(b.length <= 2, b.join(' | '));
-  const lepas = [buatTemplateUndanganTeamHore('Bagaskara', 'HORE-X-1'), buatTeksInfoKomunitas(), buatTeksChannelMember(), buatAjakanSimpanNomor().teks];
+  const lepas = [buatTemplateUndanganTeamHore('Bagaskara', 'HORE-X-1'), buatTeksInfoKomunitas(), buatTeksChannelMember(), buatAjakanSimpanNomor().teks, buatTeksPromoPenutup('Diskon 20% di gym partner', { perluJagaGula: true })];
   for (const t of [...balasan.flat(), ...lepas]) assert.deepEqual(paragrafKepanjangan(t), [], t);
   store.close();
 });
@@ -2382,6 +2400,60 @@ test('harian: pengingat berikutnya dihitung kode, dan pilihan "Ringanin" harus b
   await buatAgent({ store, llm }).prosesPesan({ jid, teks: '2' });
   assert.equal(store.getUser(jid).plan.ringkasan_plan, 'Jalan 5 menit');
   store.close();
+});
+
+test('promo: dibaca dari file, komentar diabaikan, dan mati sendiri setelah tanggalnya', async () => {
+  const { bacaPromo } = require('../src/promo');
+  const { infoKomunitas, buatTeksInfoKomunitas } = require('../src/komunitas');
+  await denganFile('filePromo', null, () => {
+    assert.equal(bacaPromo(), null);
+    assert.match(infoKomunitas(), /TIDAK ADA promo/);
+    assert.doesNotMatch(buatTeksInfoKomunitas(), /promo|penawaran|voucher|bonus/i);
+  });
+  await denganFile('filePromo', '# contoh\n\n', () => assert.equal(bacaPromo(), null));
+  await denganFile('filePromo', '\uFEFF# minggu ini\r\nsampai: 2026-12-27\r\nDiskon 20% di gym partner\r\n', () => {
+    assert.equal(bacaPromo('2026-12-27'), 'Diskon 20% di gym partner');
+    assert.equal(bacaPromo('2026-12-28'), null);
+  });
+  await denganFile('filePromo', 'sampai: 27 Desember\nDiskon', () => assert.equal(bacaPromo(), null)); // salah tulis: diam, bukan promo basi
+  await denganFile('filePromo', 'Diskon 20% di gym partner', () => assert.match(infoKomunitas(), /Promo yang sedang aktif: "Diskon 20%/));
+});
+
+test('scheduler: info promo dikirim 10 menit setelah obrolan selesai, sekali sehari, dan tidak saat user susah atau menolak', async () => {
+  await denganFile('filePromo', 'Diskon 20% di gym partner', async (file) => {
+    const store = buatDb(':memory:');
+    const { scheduler, terkirim } = buatSchedulerUji(store, llmTakBolehDipanggil());
+    const siang = new Date('2026-12-23T13:00:00+07:00');
+    const nanti = (menit) => new Date(siang.getTime() + menit * 60000);
+    const chat = (jid, isi, waktu = siang) => {
+      store.tambahHistory(jid, 'user', isi);
+      store.db.prepare('UPDATE chat_history SET dibuat_pada = ? WHERE id = (SELECT MAX(id) FROM chat_history)').run(waktu.toISOString());
+    };
+    const [biasa, sakit, nolak, baru, rehat] = ['628954', '628955', '628956', '628957', '628958'].map((n) => `${n}@s.whatsapp.net`);
+    for (const jid of [biasa, sakit, nolak, rehat]) store.updateUser(jid, { nama: 'Uji', status: 'AKTIF' });
+    store.pastikanUser(baru, null);
+    store.jedaPendampingan(rehat, '2026-12-30', '2026-12-20');
+    chat(biasa, 'udah jalan 15 menit tadi');
+    chat(sakit, 'lagi demam nih dari semalam');
+    chat(nolak, 'oke');
+    chat(baru, 'halo');
+    chat(rehat, 'oke');
+    await buatAgent({ store, llm: llmTakBolehDipanggil() }).prosesPesan({ jid: nolak, teks: 'stop promo dong' });
+    store.db.prepare('UPDATE chat_history SET dibuat_pada = ? WHERE jid = ?').run(siang.toISOString(), nolak);
+
+    assert.equal(await scheduler.jalankanPromoPenutup(nanti(5)), 0); // obrolannya mungkin belum selesai
+    assert.equal(await scheduler.jalankanPromoPenutup(nanti(11)), 1);
+    assert.deepEqual(terkirim.map((t) => t.jid), [biasa]);
+    assert.match(terkirim[0].pesan, /Diskon 20% di gym partner[\s\S]*status WA[\s\S]*stop promo/);
+    chat(biasa, 'makasih ya', nanti(60));
+    assert.equal(await scheduler.jalankanPromoPenutup(nanti(75)), 0); // sekali sehari
+    chat(biasa, 'pagi', nanti(20 * 60));
+    assert.equal(await scheduler.jalankanPromoPenutup(nanti(20 * 60 + 12)), 1);
+    chat(biasa, 'siang', nanti(48 * 60));
+    fs.writeFileSync(file, '');
+    assert.equal(await scheduler.jalankanPromoPenutup(nanti(48 * 60 + 12)), 0); // file dikosongkan: langsung berhenti
+    store.close();
+  });
 });
 
 test('scheduler: Esti mengajak ngobrol duluan sekali sehari, tidak mengulang sebelum dibalas, dan menghormati batasnya', async () => {
@@ -2432,7 +2504,7 @@ test('scheduler: Esti mengajak ngobrol duluan sekali sehari, tidak mengulang seb
   config.chat.jamInisiatif = semula;
 });
 
-test('tools: user bisa menolak dichat duluan tanpa mematikan pengingat', async () => {
+test('tools: user bisa menolak dichat duluan atau info promo tanpa mematikan pengingat', async () => {
   const { TOOLS_HARIAN, buatEksekutorTools } = require('../src/tools');
   const store = buatDb(':memory:');
   const jid = '628960@s.whatsapp.net';
@@ -2442,6 +2514,7 @@ test('tools: user bisa menolak dichat duluan tanpa mematikan pengingat', async (
   assert.equal((await tools.atur_pesan_otomatis({}, { jid })).ok, false);
   await tools.atur_pesan_otomatis({ ngobrol_duluan: false }, { jid });
   assert.equal(store.getUser(jid).profil._tanpa_inisiatif, true);
+  assert.equal(store.getUser(jid).profil._tanpa_promo, undefined);
   await tools.atur_pesan_otomatis({ ngobrol_duluan: true }, { jid });
   assert.equal(store.getUser(jid).profil._tanpa_inisiatif, false);
   store.close();
