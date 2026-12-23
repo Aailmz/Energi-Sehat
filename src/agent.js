@@ -12,6 +12,7 @@ const {
 const { buatAjakanSimpanNomor } = require('./komunitas');
 const { deteksiTandaBahaya, blokTandaBahaya } = require('./keselamatan');
 const { tanggalHariIniISO, selisihHariISO, zonaUser } = require('./waktu');
+const { POLA_BARIS_DAFTAR, pendekkanParagraf, terjemahkanPilihan } = require('./format');
 
 const MAX_TOOL_ITERATIONS = 6;
 // Teks yang ditulis AI bersamaan dengan panggilan tool tidak ikut terkirim; tanpa catatan ini AI mengira sudah
@@ -74,11 +75,10 @@ function mintaHapusData(teks) {
 }
 
 const BALASAN_KONFIRMASI_HAPUS = [
-  'Bisa banget. Sebelum aku hapus, ini yang bakal hilang permanen: profil, rencana, jadwal pengingat, semua catatan harian, riwayat obrolan kita, dan koneksi Team Hore. Ini nggak bisa dibatalkan.',
-  'Kalau sudah yakin, balas *YA HAPUS* dalam 10 menit ini ya. Kalau sebenarnya cuma pengen rehat dari pengingat, bilang aja *jeda dulu*, datanya tetap aman.',
+  'Bisa. Yang bakal hilang permanen: profil, rencana, pengingat, catatan harian, riwayat obrolan, dan Team Hore ⚠️',
+  'Kalau yakin, balas *YA HAPUS* dalam 10 menit ini.\n\nCuma mau rehat dari pengingat? Bilang aja *jeda dulu*, datamu tetap aman 😊',
 ];
-const BALASAN_DATA_TERHAPUS =
-  'Beres, semua datamu sudah aku hapus. Makasih ya udah pernah ngobrol bareng aku. Kalau suatu saat mau mulai lagi, sapa aja, nanti kita kenalan dari awal.';
+const BALASAN_DATA_TERHAPUS = 'Beres, semua datamu sudah aku hapus. Makasih udah ngobrol bareng aku 🙏\n\nMau mulai lagi kapan pun, sapa aja ya.';
 
 const POLA_KLAIM_PLAN_TERSIMPAN = /\b(?:rencana(?:nya)?|plan(?:nya)?|jadwal(?:nya)?|program(?:nya)?)\b.{0,40}\b(?:sudah|udah|telah|resmi)\b.{0,25}\b(?:simpan|catat|catet|kunci|aktif|jadwalkan)\b|\b(?:sudah|udah|telah)\s+(?:aku|saya)\s+(?:simpan|catat|catet|kunci|aktifkan)\b/i;
 // Janji akan mengingatkan ("nanti aku ingetin pas jamnya") = klaim pengingat aktif, padahal bisa saja belum tersimpan
@@ -118,50 +118,39 @@ const POLA_STOP_RINGKAS =
   /^(?:stop|berhenti|unsubscribe|udahan|jangan (?:kirim|chat|hubungi|kabarin|wa)(?: (?:aku|saya|pesan))?(?: lagi)?)(?: (?:aja|dong|ya|deh|dulu|lagi|kak|min))*[.!]*$/i;
 // Team Hore minta berhenti dikabari dengan kalimat bebas (pengaman kalau AI lupa memanggil tool)
 const POLA_MINTA_BERHENTI = /\b(?:stop|berhenti|unsubscribe|jangan\s+(?:kirim|chat|hubungi|kabarin|wa)|(?:ga|gak|nggak|enggak|tidak)\s+(?:usah|perlu|mau)\s+(?:di)?(?:kirim|chat|hubungi|kabarin|kabari))/i;
+// "Undangannya ada di bawah" hanya benar kalau tool-nya dipanggil; kalimat tanya/tawaran tidak ikut (lihat adaKlaim)
+const POLA_KLAIM_UNDANGAN = /\bundangan(?:nya)?\b.{0,40}\b(?:di\s*bawah|(?:udah|sudah)\s+(?:aku|saya|siap|ku)|aku\s+(?:kirim|siapin|buatin)|terusin|teruskan)|\b(?:terusin|teruskan)\b.{0,30}\b(?:undangan|pesan|di\s*bawah)/i;
 const POLA_KODE_HORE = /\b(HORE-[A-Z0-9]+-[A-Z0-9]+)\b/i;
 const POLA_SAPAAN_RINGKAS = /^(?:p+|ping|tes+t?|halo+|hai+|hi+|hello+|helo+|mulai|start|permisi|ass?alamu'?alaikum|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|oi+|woi+|uy+)(?:\s+(?:mas|mbak|kak|min|admin|bot|bang|pak|bu))?[.!?\s]*$/i;
 
+// Kenalan sengaja singkat: program ditawarkan di pesan user ke-4 (sapaan, nama, lalu 2 cerita), sisanya digali sambil jalan.
+// Dihitung dari jumlah balasan, bukan menit, supaya orang yang membalas berjam-jam kemudian tidak langsung ditodong.
+const GILIRAN_SEBELUM_TAWARAN = 2;
+const GILIRAN_MAKS_KENALAN = 4;
+
 /**
  * Tentukan tahap onboarding saat ini:
- * - 'GRILL_ME': gali keseharian utuh (kesibukan, pola makan/minum/tidur, kondisi fisik/cedera)
- * - 'REFLEKSI': beri rangkuman + insight nyata + kembalikan pilihan fokus ke user (belum nodong jadwal)
- * - 'SUSUN_RENCANA': bahas solusi konkret sesuai fokus pilihan user + kenalkan pengingat + simpan plan
+ * - 'GRILL_ME': kenalan singkat (panggilan, yang mau dibenahi, gambaran keseharian)
+ * - 'REFLEKSI': satu insight, lalu tawarkan program
+ * - 'SUSUN_RENCANA': pastikan keamanannya, usulkan rencana dalam poin singkat, sepakati jam, lalu simpan
  */
 function tentukanTahapOnboarding(user, history, teksBaru) {
   const p = user.profil || {};
-  const teks = String(teksBaru || '');
-  // Tahap SUSUN_RENCANA bersifat lengket: sekali masuk, tidak mundur lagi ke Grill Me
+  // Tahap SUSUN_RENCANA bersifat lengket: sekali masuk, tidak mundur lagi ke kenalan
   if (p._sudah_refleksi || p._tahap === 'SUSUN_RENCANA') return 'SUSUN_RENCANA';
-  if (POLA_MINTA_RENCANA.test(teks)) return 'SUSUN_RENCANA';
+  if (POLA_MINTA_RENCANA.test(String(teksBaru || ''))) return 'SUSUN_RENCANA';
 
-  const intiLengkap = Boolean(p.kesibukan && p.pola_makan_minum_tidur && p.kondisi_fisik_dan_cedera);
-  const aspekTambahan = [
-    p.sarana && p.sarana.length ? 'ok' : '',
-    p.hambatan,
-    p.goals && p.goals.length ? 'ok' : '',
-    p.preferensi_aktivitas,
-    p.catatan_tambahan,
-  ].filter(Boolean).length;
-
-  // Hitung giliran substantif (abaikan sapaan singkat "p"/"halo" dan balasan 1 kata nama)
+  // Balasan sebelum pesan ini, tanpa sapaan pembuka dan pesan 1 huruf ("p")
   const giliranUser = history.filter((h) => h.role === 'user');
   const giliranSubstantif = giliranUser.filter((h, idx) => idx >= 1 && String(h.content || '').trim().length > 1).length;
-
-  // Pengaman anti-stuck: kalau user sudah bilang mau coba setelah ngobrol cukup panjang -> langsung boleh susun rencana
-  if (giliranSubstantif >= 5 && /\b(mau\s+coba|boleh\s+coba|boleh\s+tuh|oke\s+deh|siap\s+mulai)\b/i.test(teks)) {
-    return 'SUSUN_RENCANA';
-  }
-
-  // Masuk REFLEKSI saat 3 inti lengkap + cukup dalam, ATAU pengaman anti-stuck di giliran substantif >= 6
-  if ((intiLengkap && (aspekTambahan >= 1 || giliranSubstantif >= 4)) || giliranSubstantif >= 6) {
-    return 'REFLEKSI';
-  }
+  const adaBahan = Boolean(p.goals?.length || p.kesibukan || p.pola_makan_minum_tidur || p.kondisi_fisik_dan_cedera);
+  const intiLengkap = Boolean(p.kesibukan && p.pola_makan_minum_tidur && p.kondisi_fisik_dan_cedera);
+  if (intiLengkap || (adaBahan && giliranSubstantif >= GILIRAN_SEBELUM_TAWARAN) || giliranSubstantif >= GILIRAN_MAKS_KENALAN) return 'REFLEKSI';
   return 'GRILL_ME';
 }
 
-// Sama dengan aturan di prompt: maksimal 3 bubble per balasan (kartu rencana & template undangan ikut dihitung)
-const MAKS_BUBBLE = 3;
-const POLA_BARIS_DAFTAR = /^(?:[-•*]|\d+[.)])\s+/;
+// Sama dengan aturan di prompt: maksimal 2 bubble per balasan (kartu dan undangan ikut dihitung)
+const MAKS_BUBBLE = 2;
 
 /**
  * Pecah balasan panjang berparagraf menjadi beberapa bubble chat WA terpisah,
@@ -169,7 +158,7 @@ const POLA_BARIS_DAFTAR = /^(?:[-•*]|\d+[.)])\s+/;
  * dan membatasi jumlah bubble agar chat tidak banjir.
  */
 function pecahBubble(teks, maksBubble = MAKS_BUBBLE) {
-  const bersih = rapikanJawaban(teks);
+  const bersih = pendekkanParagraf(rapikanJawaban(teks));
   if (!bersih) return [];
   const bagian = bersih
     .split(/\n\s*\n/)
@@ -177,13 +166,13 @@ function pecahBubble(teks, maksBubble = MAKS_BUBBLE) {
     .filter(Boolean);
   if (bagian.length <= 1) return bagian;
 
-  // Gabungkan daftar poin dengan judul berakhiran ":" atau dengan poin sebelumnya
+  // Gabungkan daftar poin dengan judul berakhiran ":", dengan pertanyaannya, atau dengan poin sebelumnya
   const hasil = [];
   for (const b of bagian) {
     const prev = hasil[hasil.length - 1];
     const isDaftar = POLA_BARIS_DAFTAR.test(b);
     const barisTerakhirPrev = prev ? prev.split('\n').pop() : '';
-    if (prev && isDaftar && (prev.endsWith(':') || POLA_BARIS_DAFTAR.test(barisTerakhirPrev))) {
+    if (prev && isDaftar && (/[:?]\W*$/.test(prev) || POLA_BARIS_DAFTAR.test(barisTerakhirPrev))) {
       hasil[hasil.length - 1] = `${prev}\n${b}`;
     } else {
       hasil.push(b);
@@ -235,13 +224,10 @@ function bersihkanNamaWa(pushName) {
  */
 function buatSambutanPertama(user) {
   const namaWa = user.profil?.nama_wa;
-  const tanyaPanggilan = namaWa
-    ? `Biar enak ngobrolnya, aku panggil kamu siapa nih? Mas ${namaWa}, Mbak ${namaWa}, Pak, Bu, atau ada panggilan lain?`
-    : 'Biar enak ngobrolnya, aku panggil kamu siapa nih? Sekalian sebut mau dipanggil Mas, Mbak, Kak, Pak, atau Bu ya.';
+  const tanyaPanggilan = namaWa ? `Aku panggil kamu siapa nih? 😄 Mas ${namaWa}, Mbak ${namaWa}, Pak, Bu, atau yang lain?` : 'Aku panggil kamu siapa nih? 😄 Sekalian mau dipanggil Mas, Mbak, Kak, Pak, atau Bu ya.';
   return [
-    `Halo! Aku *${config.personaName}* dari *${config.botName}* 👋`,
-    'Hidup sehat itu sering gagal bukan karena kurang niat, tapi karena jalan sendirian. Mulai sekarang kamu ada temannya: kita bikin rencana yang pas sama keseharianmu, aku ingetin di jam yang kamu mau, dan progresmu aku catat. Cukup lewat chat, *voice note*, atau foto makanan.\n\nKenalannya santai dan boleh dicicil. Ceritamu cuma dipakai buat pendampingan ini, dan bisa kamu hapus kapan aja dengan ketik *hapus data*.',
-    tanyaPanggilan,
+    `Halo! Aku *${config.personaName}*, asisten AI dari *${config.botName}* 👋😊\n\nAku temenin kamu hidup sehat pelan-pelan: bikin rencana ringan, ngingetin, dan nyemangatin 💪`,
+    `Ceritamu cuma dipakai buat pendampingan ini. Mau dihapus? Ketik *hapus data* kapan aja 🔒\n\n${tanyaPanggilan}`,
   ];
 }
 
@@ -249,22 +235,25 @@ function buatSambutanPertama(user) {
  * Sambutan saat seseorang bergabung lewat link undangan Team Hore.
  */
 function susunSambutanTeamHore({ namaMember, namaDikenal, status, sudahAktif }) {
-  if (sudahAktif) return [`Kamu udah tercatat jadi *Team Hore*-nya *${namaMember}* kok, makasih ya! Nanti aku kabarin kalau ada perkembangannya.`];
-  const tugas = `Tugasmu ringan: aku kabarin singkat tiap minggu dan kalau *${namaMember}* mulai kendor, kamu tinggal kirim satu chat semangat. Mau berhenti kapan pun, bilang aja *berhenti team hore*.`;
-  if (status !== 'SUPPORTER') return [`Mantap${namaDikenal ? `, ${namaDikenal}` : ''}! Sekarang kamu resmi jadi *Team Hore*-nya *${namaMember}* 🎉`, tugas];
-  if (namaDikenal) return [`Makasih, ${namaDikenal}! Sekarang kamu juga *Team Hore*-nya *${namaMember}* 🎉`, `Kalau sama *${namaMember}*, kamu siapanya nih?`];
+  if (sudahAktif) return [`Kamu udah jadi *Team Hore*-nya *${namaMember}* kok, makasih ya! 🙌 Nanti aku kabarin perkembangannya.`];
+  if (status !== 'SUPPORTER') {
+    return [
+      `Mantap${namaDikenal ? `, ${namaDikenal}` : ''}! Sekarang kamu resmi jadi *Team Hore*-nya *${namaMember}* 🎉`,
+      `Tiap minggu aku kabarin singkat. Kalau dia mulai kendor, kirim satu chat semangat ya 📣\n\nMau berhenti? Balas *berhenti team hore*.`,
+    ];
+  }
+  if (namaDikenal) return [`Makasih, ${namaDikenal}! Sekarang kamu juga *Team Hore*-nya *${namaMember}* 🎉`, `Kalau sama *${namaMember}*, kamu siapanya nih? 😊`];
   return [
-    `Halo! Aku *${config.personaName}*, asisten AI dari *${config.botName}* 👋`,
-    `Makasih ya udah mau jadi *Team Hore*-nya *${namaMember}*. Satu chat semangat dari orang terdekat itu sering lebih ngena daripada sepuluh pengingat dariku, jadi peranmu beneran berarti buat dia.`,
+    `Halo! Aku *${config.personaName}*, asisten AI dari *${config.botName}* 👋😊\n\nMakasih udah mau jadi *Team Hore*-nya *${namaMember}*! Semangat dari orang terdekat itu paling ngena 💪`,
     `Kenalan dulu yuk! Aku panggil kamu siapa, dan kamu siapanya *${namaMember}*?`,
   ];
 }
 
 const SAMBUTAN_MULAI_PROGRAM = (nama) => [
-  `Asik${nama ? `, ${nama}` : ''}! Keputusan yang bagus, dan kamu nggak bakal jalan sendirian 🙌`,
+  `Asik${nama ? `, ${nama}` : ''}! Kamu nggak bakal jalan sendirian 🙌🎉`,
   nama
-    ? 'Kita mulai dari yang paling ringan dulu: ngobrol santai, boleh dicicil. Soal badan atau kebiasaan sehari-hari, apa yang paling pengen kamu benahi duluan? Misalnya berat badan, tidur, atau gampang capek.'
-    : 'Kita mulai dari yang paling ringan dulu: ngobrol santai, boleh dicicil. Aku panggil kamu siapa nih? Mas, Mbak, Kak, Pak, atau Bu, plus namanya ya.',
+    ? 'Ngobrol santai dulu ya. Apa yang paling pengen kamu benahi? Misal berat badan, tidur, atau gampang capek 😊'
+    : 'Ngobrol santai dulu ya. Aku panggil kamu siapa nih? Mas, Mbak, Kak, Pak, atau Bu, plus namanya 😊',
 ];
 
 /**
@@ -328,6 +317,13 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
   const catatOtomatis = Boolean(ekstraktor);
   const saringTools = (daftar) => (catatOtomatis ? daftar.filter((t) => !TOOL_PROFIL.has(t.function.name)) : daftar);
 
+  // Pesan bot sejak balasan user terakhir, terbaru dulu (pengingat bisa menyela setelah pertanyaan bernomor)
+  function pesanBotBelumDibalas(jid) {
+    const terbaruDulu = store.getHistory(jid, 6).reverse();
+    const batas = terbaruDulu.findIndex((h) => h.role === 'user');
+    return (batas < 0 ? terbaruDulu : terbaruDulu.slice(0, batas)).map((h) => h.content);
+  }
+
   /**
    * Catat giliran yang dijawab tanpa AI, supaya AI tetap tahu apa yang sudah dibicarakan.
    */
@@ -340,8 +336,8 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
   async function kabariMemberAdaTeamHore(member, namaSupporter) {
     if (!kirimNotifKeJid || !member?.jid) return;
     const pesan = [
-      `Kabar baik${member.nama ? `, ${member.nama}` : ''}! ${namaSupporter ? `*${namaSupporter}*` : 'Satu orang'} baru aja gabung jadi *Team Hore* kamu 🎉`,
-      'Sekarang ada yang ikut nungguin kabar baikmu. Kalau ternyata bukan orang yang kamu undang, bilang aja, nanti aku keluarkan.',
+      `Kabar baik${member.nama ? `, ${member.nama}` : ''}! ${namaSupporter ? `*${namaSupporter}*` : 'Satu orang'} baru aja gabung jadi *Team Hore* kamu 🎉📣`,
+      'Bukan orang yang kamu undang? Bilang aja, nanti aku keluarkan.',
     ].join('\n\n');
     try {
       await kirimNotifKeJid(member.jid, pesan);
@@ -482,13 +478,14 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
     }
   }
 
+  const adaPesanTambahan = (konteks) => konteks.pesanSebelum.length > 0 || konteks.pesanTambahan.length > 0;
+
   /**
    * Ajakan simpan nomor dikirim sekali, setelah orangnya terbukti mau ngobrol, dan tidak ditumpuk dengan pesan lain
    * (kartu rencana, undangan, info komunitas) atau saat ada tanda bahaya.
    */
   function perluAjakanSimpanNomor({ user, tahap, isPesanPertama, konteks, adaBahaya }) {
-    if (adaBahaya || user?.profil?._kontak_terkirim) return false;
-    if (konteks.pesanSebelum.length > 0 || konteks.pesanTambahan.length > 0) return false;
+    if (adaBahaya || user?.profil?._kontak_terkirim || adaPesanTambahan(konteks)) return false;
     if (tahap === 'SUPPORTER') return Boolean(user?.nama) && store.getMemberYangDidukung(user.jid).length > 0;
     return tahap !== 'HARIAN' && !isPesanPertama;
   }
@@ -569,6 +566,12 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
       );
     }
     if (tahap !== 'HARIAN') return null;
+    if (!toolSukses.has('buat_undangan_team_hore') && adaKlaim(isi, [POLA_KLAIM_UNDANGAN])) {
+      return (
+        '[PESAN SISTEM] Kamu menyebut pesan undangan Team Hore seolah sudah ada, padahal tool `buat_undangan_team_hore` belum dipanggil di giliran ini, jadi undangannya TIDAK terkirim. ' +
+        'Kalau user mau mengundang, panggil tool itu SEKARANG. Kalau tidak, tulis ulang jawabanmu tanpa menyebut undangannya sudah ada. Jangan sebut pesan sistem ini.'
+      );
+    }
     const jadwalBerubah = [...toolSukses].some((n) => TOOL_JADWAL.has(n));
     const janji = adaKlaim(isi, [POLA_JANJI_INGATKAN, POLA_NIAT_SIMPAN]);
     if (!jadwalBerubah && POLA_MINTA_INGATKAN.test(teksUser) && janji) {
@@ -684,7 +687,9 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
    * Proses satu pesan masuk (sudah digabung jika beruntun, sudah ditranskrip jika VN, sudah dibaca jika Foto).
    * Mengembalikan array pesan balasan: teks, atau { kontak } untuk kartu kontak
    */
-  async function prosesPesan({ jid, teks, namaPengirim = null, sumber = 'teks' }) {
+  async function prosesPesan({ jid, teks: teksAsli, namaPengirim = null, sumber = 'teks' }) {
+    const teks = terjemahkanPilihan(teksAsli, pesanBotBelumDibalas(jid));
+
     // 1. Cek kode aktivasi / berhenti Team Hore terlebih dahulu
     const cekHore = await cekPerintahTeamHore(jid, teks, namaPengirim);
     if (cekHore.ditangani) return cekHore.balasan;
@@ -731,15 +736,22 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
     const hasil = await jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks, teksUser: teks });
     if (hasil.gagal) return hasil.gagal;
 
-    if (isOnboarding) simpanPenandaTahap(jid, user, tahap);
+    const adaBahaya = tandaBahaya.length > 0;
+    // Saat ada tanda bahaya AI menyingkirkan topik program, jadi tawarannya belum benar-benar disampaikan
+    if (isOnboarding && !adaBahaya) simpanPenandaTahap(jid, user, tahap);
     const userKini = store.getUser(jid);
-    if (perluAjakanSimpanNomor({ user: userKini, tahap, isPesanPertama, konteks, adaBahaya: tandaBahaya.length > 0 })) {
-      konteks.pesanSebelum.push(...buatAjakanSimpanNomor(tahap === 'SUPPORTER' ? 'kabar dariku' : undefined));
+    const situasi = { user: userKini, tahap, isPesanPertama, konteks, adaBahaya };
+    let isi = hasil.isi;
+    if (perluAjakanSimpanNomor(situasi)) {
+      // Kartunya makan satu bubble, jadi pengantarnya menyatu dengan balasan; pertanyaan AI tetap di paling akhir
+      const ajakan = buatAjakanSimpanNomor(tahap === 'SUPPORTER' ? 'kabar dariku' : undefined);
+      konteks.pesanSebelum.push(ajakan.kartu);
+      isi = `${ajakan.teks}\n\n${isi}`;
       store.updateUser(jid, { profil: { _kontak_terkirim: true } });
     }
     store.tambahHistory(jid, 'user', teks);
     // Kartu rencana & undangan ikut masuk riwayat supaya AI tahu apa yang sudah dilihat user
-    store.tambahHistory(jid, 'assistant', teksRiwayat([...konteks.pesanSebelum, hasil.isi, ...konteks.pesanTambahan]));
+    store.tambahHistory(jid, 'assistant', teksRiwayat([...konteks.pesanSebelum, isi, ...konteks.pesanTambahan]));
     store.sentuhInteraksi(jid);
 
     // Team Hore bukan peserta: profil kesehatannya tidak dicatat, kecuali dia baru saja memilih mulai program sendiri
@@ -751,7 +763,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
 
     // Kartu rencana / template undangan ikut makan jatah bubble, jadi total pesan tetap maksimal MAKS_BUBBLE
     const jatahBubbleAi = Math.max(1, MAKS_BUBBLE - konteks.pesanSebelum.length - konteks.pesanTambahan.length);
-    return [...konteks.pesanSebelum, ...pecahBubble(hasil.isi, jatahBubbleAi), ...konteks.pesanTambahan];
+    return [...konteks.pesanSebelum, ...pecahBubble(isi, jatahBubbleAi), ...konteks.pesanTambahan];
   }
 
   return {

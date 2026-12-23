@@ -70,7 +70,7 @@ const fn = (name, description, properties = {}, required = []) => ({
 
 const TOOL_UNDANGAN = fn(
   'buat_undangan_team_hore',
-  'Kirim pesan undangan Team Hore siap terusin. Satu undangan bisa diteruskan ke banyak orang, jadi panggil langsung tanpa menanyakan nama atau hubungan calon Team Hore.',
+  'Kirim pesan undangan Team Hore siap terusin. Panggil HANYA setelah user bilang mau (misal menjawab "1. Mau"), lalu langsung panggil tanpa menanyakan nama atau hubungan calon Team Hore. Satu undangan bisa diteruskan ke banyak orang.',
 );
 
 const TOOL_INFO_KOMUNITAS = fn(
@@ -280,10 +280,10 @@ const SCHEMA_DETAIL_PROGRAM = {
   type: 'object',
   description: 'Detail operasional program yang konkret sesuai target user (olahraga, berhenti rokok, pola makan/BB, kontrol tensi/gula, atau tidur).',
   properties: {
-    fokus_utama: { type: 'string', description: 'Fokus utama, misal "Latihan duduk low-impact", "Berhenti merokok bertahap", "Kontrol tensi & pola makan", atau "Perbaiki jam tidur".' },
+    fokus_utama: { type: 'string', description: 'Inti rencana maksimal 8 kata, lengkap dengan takaran dan frekuensi yang akhirnya disepakati (cocok dengan daftar_jadwal), misal "Jalan cepat 15 menit, 3x seminggu" atau "Kurangi rokok jadi 5 batang sehari". Tampil di kartu.' },
     takaran_dan_langkah: { type: 'string', description: 'Takaran spesifik: durasi/jarak/repetisi (olahraga), target pengurangan batang/hari (rokok), porsi/aturan makan (BB/gula/tensi), atau jam tidur target.' },
     teknik_dan_panduan: { type: 'string', description: 'Panduan praktis: pemanasan/postur/intensitas (olahraga), trik atasi craving 5 menit (rokok), cara ukur tensi/gula yang benar, substitusi makan, atau rutinitas sebelum tidur.' },
-    plan_b: { type: 'string', description: 'Alternatif konkret saat hujan, capek, stres berat, lapar tengah malam, atau diajak nongkrong merokok.' },
+    plan_b: { type: 'string', description: 'SATU kalimat maksimal 10 kata (tampil di kartu), misal "Jalan santai 5 menit di rumah": alternatif konkret saat hujan, capek, stres berat, lapar tengah malam, atau diajak nongkrong merokok.' },
   },
 };
 
@@ -295,7 +295,7 @@ const SCHEMA_KEBIASAAN_PENDUKUNG = {
 
 const SCHEMA_CATATAN_KEAMANAN = {
   type: 'string',
-  description: 'Hal yang harus dihindari atau tanda harus berhenti berdasarkan kondisi fisik/cedera user.',
+  description: 'Hal yang harus dihindari atau tanda harus berhenti berdasarkan kondisi fisik/cedera user. Kalimat PERTAMA maksimal 12 kata dan paling penting karena tampil di kartu, misal "Berhenti kalau lutut nyeri atau dada sesak."; detail lain di kalimat berikutnya.',
 };
 
 const KATEGORI_LOG = ['olahraga', 'makanan', 'tensi', 'gula_darah', 'berat_badan', 'rokok', 'tidur', 'air', 'checkin', 'izin', 'lainnya'];
@@ -335,7 +335,7 @@ const TOOLS_ONBOARDING = [
           'Kalau user minta langsung dibuatkan tanpa menyebut jam, pakai satu jam yang paling masuk akal dari obrolan dan sebutkan di balasan bahwa jamnya bisa diganti.',
       },
     },
-    ['ringkasan_plan', 'daftar_jadwal'],
+    ['ringkasan_plan', 'detail_program', 'daftar_jadwal'],
   ),
   TOOL_UNDANGAN,
   TOOL_INFO_KOMUNITAS,
@@ -461,9 +461,10 @@ function buatTemplateUndanganTeamHore(namaMember, kodeUndangan, botPhone = confi
     : `(kirim pesan ini ke nomor ${config.personaName}: Aku siap jadi Team Hore ${kodeUndangan})`;
 
   return [
-    'Halo! Aku lagi serius mulai hidup lebih sehat, dan aku butuh kamu 🙏',
-    `Jadi *Team Hore*-ku ya! Kamu nggak perlu ikut olahraga atau diet. Nanti ${config.personaName}, asisten AI dari *${config.botName}*, cuma ngabarin singkat kalau aku lagi rajin atau mulai kendor. Satu chat semangat dari kamu udah berarti banget buat aku.`,
-    `Tinggal klik link ini, terus langsung kirim pesannya. Nggak sampai semenit:\n${linkWa}`,
+    'Halo! Aku lagi mulai hidup lebih sehat, dan aku butuh kamu 🙏',
+    'Jadi *Team Hore*-ku ya! 📣 Nggak perlu ikut olahraga, cukup kirim semangat kalau aku mulai kendor.',
+    `Nanti *${config.personaName}*, asisten AI dari *${config.botName}*, yang ngabarin kamu 😊`,
+    `Klik link ini, terus kirim pesannya 👇\n${linkWa}`,
   ].join('\n\n');
 }
 
@@ -741,7 +742,6 @@ function buatEksekutorTools(store) {
       // Kartu ringkasan rencana dikirim otomatis sebelum balasan AI (mudah disimpan/di-pin user)
       if (!ctx.pesanSebelum) ctx.pesanSebelum = [];
       ctx.pesanSebelum.push(buatKartuRencana(userBaru, jadwals));
-      lampirkanUndangan(store, ctx);
       // Orang yang dia dukung adalah calon Team Hore paling pas: saling jaga
       const didukung = store.getMemberYangDidukung(ctx.jid).map((d) => d.member_nama).filter(Boolean);
       return {
@@ -752,11 +752,10 @@ function buatEksekutorTools(store) {
         catatan:
           catatanJadwalLewat(jadwals, zonaUser(userBaru)) +
           catatanPengingatPertama(jadwals, zonaUser(userBaru)) +
-          'Kartu ringkasan rencana (fokus, langkah, Plan B, jadwal pengingat) otomatis terkirim tepat SEBELUM balasanmu. ' +
-          'Jangan ulang isi rencana atau daftar jadwalnya; cukup konfirmasi singkat dengan hangat (boleh rujuk "ringkasannya di atas"). Undangan Team Hore siap terusin juga otomatis terkirim tepat SETELAH balasanmu. ' +
-          `${ARAHAN_TEAM_HORE} ` +
-          (didukung.length ? `User ini sendiri Team Hore-nya ${didukung.join(' dan ')}, jadi arahkan supaya ${didukung[0]} jadi orang pertama yang dia kirimi, biar saling jaga. ` : '') +
-          `Balasanmu maksimal 2 paragraf pendek. ${CONTOH_TEAM_HORE}`,
+          'Kartu rencana singkat (fokus, jadwal pengingat, Plan B) otomatis terkirim tepat SEBELUM balasanmu, jadi jangan ulang isinya. ' +
+          `Balasanmu 2 paragraf pendek: (1) konfirmasi hangat plus kapan pengingat pertamanya; (2) soal Team Hore. ${ARAHAN_TEAM_HORE} ` +
+          (didukung.length ? `User ini sendiri Team Hore-nya ${didukung.join(' dan ')}, jadi sarankan ${didukung[0]} sebagai orang pertama yang dia ajak, biar saling jaga. ` : '') +
+          CONTOH_TEAM_HORE,
       };
     },
 
@@ -888,7 +887,7 @@ function buatEksekutorTools(store) {
       return {
         ok: true,
         catatan:
-          'Pesan undangan siap terusin otomatis terkirim tepat setelah balasanmu. Minta user meneruskannya ke minimal 2 orang terdekat sekarang juga; satu undangan ini bisa dipakai banyak orang. ' +
+          'Pesan undangan siap terusin otomatis terkirim tepat DI BAWAH balasanmu (sebut "di bawah ini", bukan "di atas"). Balas 1 sampai 2 kalimat: minta user meneruskannya ke minimal 2 orang terdekat sekarang juga; satu undangan ini bisa dipakai banyak orang. ' +
           'Jangan menanyakan nama atau hubungan orangnya.',
       };
     },
@@ -905,7 +904,7 @@ function buatEksekutorTools(store) {
         catatan:
           'Teks info dan link channel otomatis terkirim tepat SEBELUM balasanmu, jadi jangan diulang. ' +
           (user.status === 'SUPPORTER'
-            ? 'Balas 1 sampai 2 kalimat: ajak dia dengan yakin untuk mulai programnya sendiri hari ini, sebut langkah pertamanya cuma ngobrol santai sebentar soal kesehariannya, lalu tanya siap mulai sekarang atau tidak.'
+            ? 'Balas 1 sampai 2 kalimat: ajak dia dengan yakin untuk mulai programnya sendiri hari ini, sebut langkah pertamanya cuma ngobrol santai sebentar, lalu tanya "Mulai sekarang?" dengan pilihan "1. Siap" dan "2. Nanti dulu".'
             : 'Balas 1 sampai 2 kalimat yang menyambung lagi ke obrolan kalian.'),
       };
     },
@@ -925,7 +924,7 @@ function buatEksekutorTools(store) {
         catatan: kurang.length
           ? `Tersimpan. Masih kurang: ${kurang.join(' dan ')}. Tanyakan itu dengan santai.`
           : `Tersimpan. Balas maksimal 2 paragraf pendek: (1) sapa dengan namanya dan bilang tugasnya ringan: kamu kabari singkat tiap minggu dan kalau ${namaMember} mulai kendor, dia tinggal kirim satu chat semangat, dan boleh bilang berhenti kapan saja; ` +
-            '(2) tanya SATU hal: mau tahu lebih banyak soal kamu dan komunitas ini nggak, buat dirinya sendiri juga.',
+            '(2) tanya SATU hal: mau tahu lebih banyak soal komunitas ini nggak, buat dirinya sendiri juga, dengan pilihan "1. Mau" dan "2. Nggak dulu".',
       };
     },
 

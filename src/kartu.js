@@ -1,54 +1,42 @@
 const { hariPolaKeTeks, zonaUser } = require('./waktu');
 
-const MAKS_PANJANG_BAGIAN = 400;
-
-function teksBersih(nilai) {
-  const teks = String(nilai ?? '').replaceAll(/\s+/g, ' ').trim();
-  return teks.length > MAKS_PANJANG_BAGIAN ? `${teks.slice(0, MAKS_PANJANG_BAGIAN - 3).trim()}...` : teks;
-}
-
-function bagian(judul, isi) {
-  const teks = teksBersih(isi);
-  return teks ? `*${judul}:* ${teks}` : null;
-}
-
-function bagianDaftar(judul, daftar) {
-  const item = (Array.isArray(daftar) ? daftar : []).map(teksBersih).filter(Boolean).slice(0, 6);
-  return item.length ? `*${judul}:*\n${item.map((i) => `- ${i}`).join('\n')}` : null;
-}
-
-function sapaanKartu(user) {
-  const p = user?.profil || {};
-  return teksBersih(p.panggilan || user?.nama || '');
-}
+const MAKS_PANJANG_POIN = 90;
 
 /**
- * Kartu ringkasan rencana yang dikirim otomatis setelah rencana disepakati.
- * Satu pesan utuh supaya gampang disimpan, di-pin, atau diteruskan.
+ * Ambil inti satu bagian rencana untuk kartu: kalimat pertama saja ("Capek? 5 menit aja" tetap utuh), dipotong di batas kata kalau masih kepanjangan.
+ * Versi lengkapnya tetap tersimpan di rencana dan dijelaskan kalau user minta.
+ */
+function poin(nilai) {
+  const utuh = String(nilai ?? '').replaceAll(/\s+/g, ' ').trim();
+  const kalimat = (/^.*?[.!](?=\s|$)/.exec(utuh)?.[0] || utuh).replace(/[.;,]+$/, '');
+  if (kalimat.length <= MAKS_PANJANG_POIN) return kalimat;
+  return `${kalimat.slice(0, MAKS_PANJANG_POIN).replace(/[\s,;]+\S*$/, '')}...`;
+}
+
+const baris = (awalan, nilai) => {
+  const isi = poin(nilai);
+  return isi ? `${awalan} ${isi}` : null;
+};
+
+/**
+ * Kartu rencana singkat yang dikirim otomatis setelah rencana disepakati. Isinya poin saja;
+ * alasan, manfaat, dan teknik dijelaskan Esti kalau diminta.
  */
 function buatKartuRencana(user, jadwals = []) {
   const plan = user?.plan || {};
   const detail = plan.detail_program || {};
-  const nama = sapaanKartu(user);
+  const nama = poin(user?.profil?.panggilan || user?.nama);
   const zona = zonaUser(user);
 
-  const pengingat = jadwals
-    .slice(0, 8)
-    .map((j) => `- ${j.jam_wib} ${zona}, ${hariPolaKeTeks(j.hari_pola)}: ${teksBersih(j.nama_rutinitas)}`);
+  const pengingat = jadwals.slice(0, 8).map((j) => `⏰ ${j.jam_wib} ${zona}, ${hariPolaKeTeks(j.hari_pola)}: ${poin(j.nama_rutinitas)}`);
 
-  const isi = [
+  return [
     `📋 *Rencana${nama ? ` ${nama}` : ''}*`,
-    bagian('Fokus', detail.fokus_utama || plan.ringkasan_plan),
-    detail.fokus_utama ? bagian('Ringkasnya', plan.ringkasan_plan) : null,
-    bagian('Langkahnya', detail.takaran_dan_langkah),
-    bagian('Tipsnya', detail.teknik_dan_panduan),
-    bagian('Plan B', detail.plan_b),
-    bagianDaftar('Kebiasaan pendukung', plan.kebiasaan_pendukung),
-    bagian('Perhatikan', plan.catatan_keamanan),
-    pengingat.length ? `⏰ *Pengingat:*\n${pengingat.join('\n')}` : null,
-    '*Cara pakainya:* cukup balas kabar singkat kapan aja, boleh teks, foto makanan, atau voice note. Mau ganti jam, rehat dulu, atau ubah rencana, bilang aja.',
-  ];
-  return isi.filter(Boolean).join('\n\n');
+    [baris('🎯', detail.fokus_utama || plan.ringkasan_plan), ...pengingat, baris('🛟 *Plan B:*', detail.plan_b), baris('⚠️', plan.catatan_keamanan)]
+      .filter(Boolean)
+      .join('\n'),
+    'Udah jalan? Kabarin aku lewat teks, foto, atau voice note 💬',
+  ].join('\n\n');
 }
 
 module.exports = { buatKartuRencana };

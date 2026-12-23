@@ -19,7 +19,7 @@ const {
   buatPromptSapaOnboarding,
   buatPromptIngatUndangan,
 } = require('./prompts');
-const { buatTemplateUndanganTeamHore } = require('./tools');
+const { pendekkanParagraf } = require('./format');
 const { buatTeksChannelMember } = require('./komunitas');
 const { rapikanJawaban } = require('./agent');
 const { sedangJeda } = require('./db');
@@ -54,7 +54,7 @@ function tanggalAcuanTerbaru(kandidat, tglHariIni) {
 }
 
 function bersihkanPesanLlm(res) {
-  return rapikanJawaban(res?.choices?.[0]?.message?.content);
+  return pendekkanParagraf(rapikanJawaban(res?.choices?.[0]?.message?.content));
 }
 
 // "SKIP", "SKIP.", "*skip*" -> true
@@ -146,7 +146,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
       const nama = sapaanNama(user);
       await kirimKeUser(
         user.jid,
-        `Halo${nama ? ` ${nama}` : ''}, pengingatnya aku istirahatkan dulu ya biar nggak ganggu. Rencanamu tetap aku simpan kok.\n\nBegitu kamu siap, balas *lanjut* aja. Kita mulai lagi dari versi yang paling ringan, nggak perlu ngejar yang kelewat.`,
+        `Halo${nama ? ` ${nama}` : ''}, pengingatnya aku istirahatkan dulu ya biar nggak ganggu 😊 Rencanamu tetap aku simpan.\n\nBegitu siap, balas *lanjut* aja. Kita mulai dari yang paling ringan 💪`,
       );
       store.updateUser(user.jid, { profil: { _pengingat_istirahat: tgl } });
       return true;
@@ -216,7 +216,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
         console.error(`Fallback sapa kendor ${user.jid}:`, err.message);
       }
       const nama = sapaanNama(user);
-      pesan ||= `Halo${nama ? ` ${nama}` : ''}, beberapa hari ini sepi nih. Nggak apa-apa kok, kalau mau kita mulai lagi dari versi paling ringan, atau kalau lagi butuh rehat bilang aja *jeda dulu* ya.`;
+      pesan ||= `Halo${nama ? ` ${nama}` : ''}, beberapa hari ini sepi nih 👋 Nggak apa-apa kok, kita bisa mulai lagi dari yang paling ringan 😊\n\n1. Mulai lagi\n2. Jeda dulu`;
 
       try {
         await kirimKeUser(user.jid, pesan);
@@ -256,8 +256,8 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
 
       const namaMember = rel.member_nama || 'temanmu';
       const pesan = [
-        `Halo${rel.nama_supporter ? ` *${rel.nama_supporter}*` : ''}, *${namaMember}* lagi butuh kamu nih. Kayaknya mulai kendor, udah *${hariKosong} hari* belum ada kabar.`,
-        `Satu chat dari kamu bisa bikin dia mulai lagi. Japri sekarang yuk, yang ringan aja, misalnya: "Lagi sibuk ya? Jalan santai 10 menit bareng yuk sore ini."`,
+        `Halo${rel.nama_supporter ? ` *${rel.nama_supporter}*` : ''}, *${namaMember}* lagi butuh kamu nih 🥺 Udah *${hariKosong} hari* belum ada kabar.`,
+        'Japri sekarang yuk, yang ringan aja, misalnya: "Lagi sibuk ya? Jalan santai 10 menit bareng yuk" 💬',
         '_Mau berhenti dikabari? Balas *stop*._',
       ].join('\n\n');
 
@@ -297,7 +297,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
       store.updateUser(user.jid, { terakhir_sapa_onboarding: tglHariIni });
       if (mintaLewati(pesan)) continue;
       const nama = sapaanNama(user);
-      pesan ||= `Halo${nama ? ` ${nama}` : ''}, obrolan kita kemarin sempat kepotong ya. Kalau mau lanjut, balas aja kapan pun, santai kok.`;
+      pesan ||= `Halo${nama ? ` ${nama}` : ''}, obrolan kita kemarin sempat kepotong ya 😊 Mau lanjut? Balas aja kapan pun, santai kok.`;
 
       try {
         await kirimKeUser(user.jid, pesan);
@@ -310,7 +310,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
   }
 
   /**
-   * 2d. Ingatkan sekali member yang belum punya satu pun Team Hore, lengkap dengan undangan siap terusin.
+   * 2d. Tawarkan sekali lagi ke member yang belum punya satu pun Team Hore. Undangannya baru dikirim kalau dia mau.
    */
   async function jalankanIngatUndangan(sekarang = new Date()) {
     const tglHariIni = tanggalISO(sekarang);
@@ -333,12 +333,10 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
       }
       store.updateUser(user.jid, { profil: { _ingat_undangan: tglHariIni } });
       if (mintaLewati(pesan)) continue;
-      pesan ||= 'Rencanamu udah mulai jalan, keren! Biar makin susah buat berhenti, terusin undangan di bawah ini ke minimal 2 orang terdekatmu hari ini ya 👇';
+      pesan ||= 'Rencanamu udah mulai jalan, keren! 🎉\n\nMau aku buatin undangan *Team Hore* buat orang terdekatmu, biar ada yang nyemangatin? 📣\n1. Mau\n2. Nggak dulu';
 
       try {
         await kirimKeUser(user.jid, pesan);
-        const undangan = store.buatUndanganTeamHore(user.jid, { batasHariKendor: config.teamHore.batasHariKendor });
-        await kirimKeUser(user.jid, buatTemplateUndanganTeamHore(user.nama, undangan.kode_undangan));
         terkirim++;
       } catch (err) {
         console.error(`❌ Gagal kirim ingat undangan ke ${user.jid}:`, err.message);
@@ -368,7 +366,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
     } catch (err) {
       console.error(`Fallback rekap mingguan ${user.jid}:`, err.message);
     }
-    pesan ||= `Rekap mingguan: kamu tercatat aktif *${ringkasan.hariTercatat} dari 7 hari* terakhir (${ringkasan.totalLog} catatan). Rencana dan jadwal sekarang sudah pas, atau mau disesuaikan?`;
+    pesan ||= `Rekap mingguan: kamu tercatat aktif *${ringkasan.hariTercatat} dari 7 hari* terakhir (${ringkasan.totalLog} catatan) 📊\n\nMinggu depan rencananya mau gimana?\n1. Tetap\n2. Ringanin\n3. Naikin`;
 
     await kirimKeUser(user.jid, pesan);
     store.updateUser(user.jid, { terakhir_rekap_mingguan: tglHariIni });
@@ -381,9 +379,9 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
   }
 
   function komentarKonsistensi(hariTercatat) {
-    if (hariTercatat >= 5) return 'Konsisten banget! Kirim pujian singkat sekarang ya, biar dia makin semangat lanjut.';
-    if (hariTercatat >= 3) return 'Udah jalan, tinggal sedikit lagi biar makin konsisten. Satu chat semangat dari kamu bakal kerasa banget.';
-    return 'Minggu ini agak sepi. Coba japri dia hari ini, tanya kabarnya dulu aja.';
+    if (hariTercatat >= 5) return 'Konsisten banget! 🔥 Kirim pujian singkat sekarang ya.';
+    if (hariTercatat >= 3) return 'Tinggal sedikit lagi! 💪 Satu chat semangat dari kamu bakal kerasa banget.';
+    return 'Agak sepi nih. Coba japri dia hari ini, tanya kabarnya dulu 💬';
   }
 
   /**
@@ -421,7 +419,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
         `Minggu ini *${rel.member_nama || 'temanmu'}* aktif *${ringkasan.hariTercatat} dari 7 hari*. ${komentarKonsistensi(ringkasan.hariTercatat)}`,
         // Ajakan ikut program hanya sekali, di kabar mingguan pertama, untuk yang belum jadi member
         !rel.terakhir_update_mingguan && store.getUser(rel.supporter_jid)?.status === 'SUPPORTER'
-          ? 'Kamu sendiri kapan mulai? Biar bisa saling jaga, balas *mulai* sekarang, langkah pertamanya cuma ngobrol santai.'
+          ? 'Kamu sendiri kapan mulai? Biar saling jaga, balas *mulai* sekarang 😊'
           : '',
         '_Mau berhenti dikabari? Balas *stop*._',
       ]
