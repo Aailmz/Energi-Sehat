@@ -2708,7 +2708,8 @@ test('admin: tools promo hanya untuk admin, admin yang jadi peserta tetap didamp
   store.close();
 });
 
-test('kontak: member lama ikut disimpan otomatis, dan yang belum berhasil dicoba lagi di obrolan berikutnya', async () => {
+test('kontak: member lama ikut disimpan otomatis, dan yang belum berhasil dicoba lagi di obrolan berikutnya', async (t) => {
+  t.mock.method(console, 'log', () => {}); // keluaran stdout bisa merusak jalur laporan node --test
   const { buatKoneksiWa } = require('../src/wa');
   const store = buatDb(':memory:');
   const jid = '628975@s.whatsapp.net';
