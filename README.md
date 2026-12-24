@@ -40,7 +40,7 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
 - **Komunitas & channel:** info resmi Energi Sehat, Elowrie, dan link channel ada di `src/komunitas.js`, dikirim sebagai template. Member menerimanya sekali setelah evaluasi mingguan pertama; Team Hore saat ingin tahu lebih banyak. Esti dilarang mengklaim khasiat produk atau mengarang promo.
 - **Anti-spam:** pengingat dan rekap diistirahatkan kalau user diam lebih dari 7 hari (nyala lagi begitu dia membalas), dan pesan otomatis dikirim dengan jeda acak.
 - **Mengajak ngobrol duluan:** kalau user sepi, Esti menyapa dengan topik yang nyambung dengan rencananya, maksimal sekali sehari di rentang `JAM_INISIATIF`. Tidak dikirim kalau obrolan terakhir kurang dari 3 jam lalu, sapaan sebelumnya belum dibalas, ada pengingat dalam 2 jam, atau user sedang jeda. User bisa mematikannya lewat obrolan ("jangan chat duluan ya").
-- **Info promo:** diisi manual oleh admin, lihat [Promo](#promo).
+- **Admin lewat chat:** nomor di `ADMIN_JIDS` bisa mengatur promo sambil ngobrol biasa dengan Esti, lihat [Admin & Promo](#admin--promo).
 - **Evaluasi mingguan** setiap Minggu malam, dengan pilihan rencana tetap, diringanin, atau dinaikin. Dilewati untuk rencana yang baru berjalan kurang dari 4 hari. Hari izin tidak dihitung sebagai hari bolong.
 - **Hapus data:** user mengetik `hapus data`, lalu membalas `YA HAPUS` dalam 10 menit. Semua profil, rencana, jadwal, catatan, riwayat obrolan, dan relasi Team Hore terhapus permanen.
 - **Lapisan WhatsApp:** pesan beruntun digabung, satu user diproses berurutan (tidak paralel), mendukung voice note, foto, stiker, dokumen, dan kutipan balasan. Grup dan channel diabaikan.
@@ -56,20 +56,40 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
 
 Selain itu semuanya lewat obrolan biasa, misalnya "geser pengingat jadi jam 7 malam", "jeda dulu 3 hari", "rencananya diringanin dong", atau "pakai bahasa Jawa ya".
 
-## Promo
-Tulis promo di `data/promo.txt` (lokasi bisa diganti lewat `FILE_PROMO`). File dibaca ulang setiap kali dipakai, jadi tidak perlu restart.
+## Admin & Promo
+Isi nomor admin di `.env`, lalu restart bot. Penulisan nomornya bebas, pisahkan dengan koma kalau lebih dari satu.
+
+```
+ADMIN_JIDS=6281234567890,0898-7654-3210
+```
+
+Admin cukup chat ke nomor bot seperti ke rekan kerja, tanpa format perintah. Teks, voice note, atau foto poster juga bisa. Contohnya:
+
+- "minggu ini ada diskon 20% di gym partner ya, sampe minggu"
+- "perpanjang sampe akhir taun deh"
+- "promo sekarang apa? udah sampe ke berapa orang?"
+- "stop promonya, partnernya batal"
+
+Aturannya:
+
+- Setiap promo baru, Esti menunjukkan contoh pesan yang bakal diterima user.
+- Admin yang bukan peserta tidak ditanya soal kesehatan dan tidak ditawari program. Kalau mau mencoba sebagai user, tinggal bilang "aku mau coba programnya".
+- Admin yang juga peserta tetap didampingi seperti biasa di chat yang sama.
+- Data dan isi obrolan user lain tetap privat, termasuk dari admin. Kirim serentak ke semua user belum tersedia.
+- Detail promonya tetap diunggah manual ke status WhatsApp nomor bot.
+
+Cara promo sampai ke user: ajakan cek status WhatsApp dikirim 10 sampai 40 menit setelah obrolan selesai, maksimal sekali sehari, jam 08:00 sampai 21:00 waktu user. Tidak dikirim kalau user sedang sakit, sedih, izin, jeda, atau sudah membalas `stop promo`. Kalau tidak ada promo, Esti tidak menyebut promo sama sekali.
+
+Promo tersimpan di `data/promo.txt` (lokasi bisa diganti lewat `FILE_PROMO`) dan boleh juga diedit langsung, tanpa restart:
 
 ```
 # baris berawalan # diabaikan
+mulai: 2027-01-01
 sampai: 2027-01-31
 diskon 20% di gym partner
 ```
 
-- Tulis sebagai potongan kalimat, karena akan disambung ke "lagi ada ...".
-- `sampai:` opsional. Promo mati sendiri setelah tanggal itu. Tanggal yang salah format membuat promo dianggap tidak ada.
-- Kalau file kosong atau tidak ada, Esti tidak menyebut promo sama sekali.
-- Kalau ada, ajakan cek status WhatsApp dikirim 10 sampai 40 menit setelah obrolan selesai, maksimal sekali sehari, jam 08:00 sampai 21:00 waktu user. Tidak dikirim kalau user sedang sakit, sedih, izin, jeda, atau sudah membalas `stop promo`.
-- Detail promonya tetap diunggah manual ke status WhatsApp nomor bot.
+`mulai:` dan `sampai:` opsional. Tanggal yang salah format membuat promo dianggap tidak ada.
 
 ## Video Note Sambutan
 Simpan video di `data/video-sambutan.mp4` (lokasi bisa diganti lewat `VIDEO_SAMBUTAN`). Selama filenya belum ada, langkah ini dilewati.
