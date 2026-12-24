@@ -2107,7 +2107,7 @@ test('team hore: kenalan, kartu kontak, info komunitas, lalu mulai program sendi
     'Asik! Apa yang paling pengen dibenahi?',
   ]);
   const disimpan = [];
-  const agent = buatAgent({ store, llm, simpanKontak: async (jid, nama) => disimpan.push({ jid, nama }) });
+  const agent = buatAgent({ store, llm, simpanKontak: async (jid, nama) => Boolean(disimpan.push({ jid, nama })) });
 
   const kenalan = await agent.prosesPesan({ jid: sup, teks: 'aku Siti, adiknya' });
   const [relasi] = store.getMemberYangDidukung(sup);
@@ -2705,5 +2705,27 @@ test('admin: tools promo hanya untuk admin, admin yang jadi peserta tetap didamp
   });
   store.db.prepare("UPDATE users SET profil_json = json_set(profil_json, '$._promo_terakhir', '2026-12-23') WHERE jid = ?").run(peserta);
   assert.equal(store.hitungPromoTerkirim('2026-12-23'), 1);
+  store.close();
+});
+
+test('kontak: member lama ikut disimpan otomatis, dan yang belum berhasil dicoba lagi di obrolan berikutnya', async () => {
+  const { buatKoneksiWa } = require('../src/wa');
+  const store = buatDb(':memory:');
+  const jid = '628975@s.whatsapp.net';
+  store.updateUser(jid, { nama: 'Hadi', status: 'AKTIF' }); // belum pernah dapat kartu kontak
+  const wa = buatKoneksiWa({ mediaHandler: {}, onPesanSiap: async () => [] });
+  const disimpan = [];
+  const agent = buatAgent({ store, llm: llmPencatat('Siap! 😊'), simpanKontak: wa.simpanKontak });
+  const chat = async () => {
+    await agent.prosesPesan({ jid, teks: 'pagi' });
+    await tunggu(20);
+  };
+  await chat(); // WA sedang terputus: jangan ditandai sudah tersimpan
+  assert.equal(store.getUser(jid).profil._kontak_disimpan, undefined);
+  wa._uji.pasangSocket({ addOrEditContact: async (tujuan, kontak) => disimpan.push([tujuan, kontak.fullName]) });
+  await chat();
+  await chat();
+  assert.deepEqual(disimpan, [[jid, 'Hadi (Energi Sehat)']]);
+  assert.equal(await wa.simpanKontak('123@lid', 'X'), false);
   store.close();
 });
