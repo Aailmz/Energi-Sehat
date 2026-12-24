@@ -16,7 +16,7 @@ function infoKomunitas() {
     promo
       ? `- Promo yang sedang aktif: "${promo}". Detailnya ada di status WhatsApp nomor ini. Sebutkan hanya kalau user bertanya soal promo, dan jangan menambah syarat atau detail yang tidak tertulis.`
       : '- Saat ini TIDAK ADA promo, bonus, atau voucher. Jangan menyebut atau menjanjikannya; kalau ditanya, bilang belum ada dan kabarnya nanti lewat status nomor ini.',
-    '- Kalau user bertanya soal komunitas, Elowrie, partner, atau channel: panggil `kirim_info_energi_sehat` (teks dan link channel terkirim otomatis). Jangan membahas Elowrie kalau user tidak bertanya.',
+    '- Kalau user bertanya soal komunitas, Elowrie, atau partner: panggil `kirim_info_energi_sehat` (teksnya terkirim otomatis). Jangan membahas Elowrie kalau user tidak bertanya.',
     '- Yang tidak tertulis di sini (harga, biaya layanan, nama partner, isi promo, izin edar): jujur bilang belum punya infonya, jangan mengarang.',
     '- Jangan menyebut minuman Elowrie rendah kalori, tanpa gula, atau berkhasiat, dan jangan menyarankannya sebagai solusi kesehatan. Kalau ditanya cocok atau tidak, sampaikan bahwa ada gula dari madunya, jadi yang gula darahnya tinggi perlu membatasi.',
   ].join('\n');
@@ -24,7 +24,7 @@ function infoKomunitas() {
 
 function ajakanPantau() {
   const isi = bacaPromo() ? 'Promo dan kabar terbarunya' : 'Tips dan kabar terbarunya';
-  return config.channelUrl ? `${isi} ada di status nomorku dan channel ini 👇\n${config.channelUrl}` : `${isi} ada di status nomorku, jadi simpan nomorku ya 📌`;
+  return `${isi} ada di status nomorku, jadi simpan nomorku ya 📌`;
 }
 
 // Untuk yang penasaran (Team Hore atau siapa pun yang bertanya)
@@ -37,7 +37,7 @@ function buatTeksInfoKomunitas() {
 }
 
 // Untuk member, dikirim sekali setelah evaluasi mingguan pertama
-function buatTeksChannelMember() {
+function buatTeksMemberResmi() {
   return [`Oh ya, kamu udah resmi jadi bagian dari *${config.botName}* 🎉`, ajakanPantau()].join('\n\n');
 }
 
@@ -51,4 +51,4 @@ function buatAjakanSimpanNomor(alasan = 'pengingatku') {
   };
 }
 
-module.exports = { infoKomunitas, buatTeksInfoKomunitas, buatTeksChannelMember, buatAjakanSimpanNomor };
+module.exports = { infoKomunitas, buatTeksInfoKomunitas, buatTeksMemberResmi, buatAjakanSimpanNomor };

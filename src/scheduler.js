@@ -24,7 +24,7 @@ const {
 const { bacaPromo, buatTeksPromoPenutup } = require('./promo');
 const { pendekkanParagraf } = require('./format');
 const { deteksiTandaBahaya } = require('./keselamatan');
-const { buatTeksChannelMember } = require('./komunitas');
+const { buatTeksMemberResmi } = require('./komunitas');
 const { rapikanJawaban } = require('./agent');
 const { sedangJeda } = require('./db');
 
@@ -476,9 +476,9 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
     await kirimKeUser(user.jid, pesan);
     store.updateUser(user.jid, { terakhir_rekap_mingguan: tglHariIni });
 
-    // Pamerkan channel sekali, setelah evaluasi pertama (user sudah merasakan manfaatnya dulu)
+    // Ajak pantau status sekali, setelah evaluasi pertama. Nama penandanya warisan versi lama, supaya yang sudah dikirimi tidak dapat dua kali
     if (!user.profil?._channel_terkirim) {
-      await kirimKeUser(user.jid, buatTeksChannelMember());
+      await kirimKeUser(user.jid, buatTeksMemberResmi());
       store.updateUser(user.jid, { profil: { _channel_terkirim: true } });
     }
   }

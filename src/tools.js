@@ -58,7 +58,7 @@ const TOOL_UNDANGAN = fn(
 
 const TOOL_INFO_KOMUNITAS = fn(
   'kirim_info_energi_sehat',
-  'Kirim teks resmi tentang komunitas Energi Sehat & Elowrie beserta link channel WhatsApp-nya. Panggil saat user ingin tahu soal komunitas, Elowrie, partner, atau channel. Pertanyaan soal promo cukup dijawab langsung tanpa tool ini.',
+  'Kirim teks resmi tentang komunitas Energi Sehat & Elowrie. Panggil saat user ingin tahu soal komunitas, Elowrie, atau partner. Pertanyaan soal promo cukup dijawab langsung tanpa tool ini.',
 );
 
 // Obrolan dengan Team Hore yang belum ikut program
@@ -997,7 +997,7 @@ function buatEksekutorTools(store) {
       return {
         ok: true,
         catatan:
-          'Teks info dan link channel otomatis terkirim tepat SEBELUM balasanmu, jadi jangan diulang. ' +
+          'Teks info otomatis terkirim tepat SEBELUM balasanmu, jadi jangan diulang. ' +
           (user.status === 'SUPPORTER'
             ? 'Balas 1 sampai 2 kalimat: ajak dia dengan yakin untuk mulai programnya sendiri hari ini, sebut langkah pertamanya cuma ngobrol santai sebentar, lalu tanya "Mulai sekarang?" dengan pilihan "1. Siap" dan "2. Nanti dulu".'
             : 'Balas 1 sampai 2 kalimat yang menyambung lagi ke obrolan kalian.'),

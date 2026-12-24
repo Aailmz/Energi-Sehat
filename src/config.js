@@ -21,9 +21,6 @@ const config = {
   // Nama persona pendamping (hanya disebut di sapaan pembuka)
   personaName: (process.env.BOT_PERSONA_NAME || 'Vita').trim(),
   botPhoneNumber: String(process.env.BOT_PHONE_NUMBER || '').replace(/\D/g, ''),
-  // Channel WhatsApp komunitas (kosongkan CHANNEL_URL= di .env untuk mematikan)
-  channelUrl: (process.env.CHANNEL_URL ?? 'https://whatsapp.com/channel/0029VbEeIgd8fewlcf9GAH3t').trim(),
-
   // Promo diisi manual di file teks ini (lihat src/promo.js). Video note sambutan dikirim sekali kalau filenya ada.
   filePromo: process.env.FILE_PROMO || path.join(__dirname, '..', 'data', 'promo.txt'),
   videoSambutan: process.env.VIDEO_SAMBUTAN || path.join(__dirname, '..', 'data', 'video-sambutan.mp4'),
