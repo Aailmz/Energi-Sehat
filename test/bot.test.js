@@ -1603,7 +1603,7 @@ test('scheduler: rekap mingguan dilewati untuk rencana yang baru berjalan, dan h
   const { scheduler, terkirim } = buatSchedulerUji(store, llmPencatat('Evaluasi mingguan kamu...'));
   assert.deepEqual(await scheduler.jalankanRekapMingguan(minggu), { totalMember: 1, totalHore: 0 });
   assert.deepEqual(terkirim.map((t) => t.jid), [lama, lama]);
-  assert.match(terkirim[1].pesan, /whatsapp\.com\/channel/); // channel dipamerkan sekali setelah evaluasi pertama
+  assert.match(terkirim[1].pesan, /status nomorku/); // diajak pantau status sekali setelah evaluasi pertama
   store.close();
 });
 
@@ -2120,7 +2120,8 @@ test('team hore: kenalan, kartu kontak, info komunitas, lalu mulai program sendi
   assert.deepEqual(disimpan, [{ jid: sup, nama: 'Siti (Energi Sehat)' }]);
 
   const info = await agent.prosesPesan({ jid: sup, teks: 'boleh, ceritain dong' });
-  assert.match(info[0], /Elowrie[\s\S]*whatsapp\.com\/channel/);
+  assert.match(info[0], /Elowrie[\s\S]*status nomorku/);
+  assert.doesNotMatch(info[0], /channel|https?:/);
   assert.equal(info.filter((p) => typeof p !== 'string').length, 0); // kartu kontak hanya sekali
 
   await agent.prosesPesan({ jid: sup, teks: 'mau dong' });
@@ -2341,7 +2342,7 @@ test('agent: "1" sampai ke AI sebagai pilihannya, dan undangan baru terkirim set
 
 test('teks bawaan: semua paragraf muat 3 baris HP dan setiap balasan maksimal 2 bubble', async () => {
   const { buatTemplateUndanganTeamHore } = require('../src/tools');
-  const { buatTeksInfoKomunitas, buatTeksChannelMember, buatAjakanSimpanNomor } = require('../src/komunitas');
+  const { buatTeksInfoKomunitas, buatTeksMemberResmi, buatAjakanSimpanNomor } = require('../src/komunitas');
   const { buatTeksPromoPenutup } = require('../src/promo');
   const { buatSambutanPertama } = require('../src/agent');
   const store = buatDb(':memory:');
@@ -2353,7 +2354,7 @@ test('teks bawaan: semua paragraf muat 3 baris HP dan setiap balasan maksimal 2 
   const balasan = [buatSambutanPertama({ profil: { nama_wa: 'Bagaskara' } }), buatSambutanPertama({ profil: {} })];
   for (const [jid, teks] of [[sup, kode], [sup, kode], [lain, kode], [sup, 'mulai'], [member, 'hapus data'], [member, 'stop promo']]) balasan.push(await agent.prosesPesan({ jid, teks }));
   for (const b of balasan) assert.ok(b.length <= 2, b.join(' | '));
-  const lepas = [buatTemplateUndanganTeamHore('Bagaskara', 'HORE-X-1'), buatTeksInfoKomunitas(), buatTeksChannelMember(), buatAjakanSimpanNomor().teks, buatTeksPromoPenutup('Diskon 20% di gym partner', { perluJagaGula: true })];
+  const lepas = [buatTemplateUndanganTeamHore('Bagaskara', 'HORE-X-1'), buatTeksInfoKomunitas(), buatTeksMemberResmi(), buatAjakanSimpanNomor().teks, buatTeksPromoPenutup('Diskon 20% di gym partner', { perluJagaGula: true })];
   for (const t of [...balasan.flat(), ...lepas]) assert.deepEqual(paragrafKepanjangan(t), [], t);
   store.close();
 });
