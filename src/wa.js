@@ -9,6 +9,7 @@ const {
 } = require('@whiskeysockets/baileys');
 const config = require('./config');
 const { ekstrakTeksPesan, deteksiMedia, ekstrakKutipan } = require('./media');
+const { adalahAdmin } = require('./admin');
 
 // WhatsApp menghapus indikator "mengetik" setelah beberapa detik, jadi perlu diperbarui selama AI berpikir
 const INTERVAL_MENGETIK_MS = 8000;
@@ -170,6 +171,7 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
           `Hasil analisis foto:\n${hasilFoto}`,
         ].join('\n'),
         sumber: 'foto',
+        tanpaPesan: !infoMedia.caption,
       };
     } catch (err) {
       console.error(`❌ Gagal proses media (${infoMedia.tipe}) dari ${balasKe}:`, err.message);
@@ -208,7 +210,7 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
       if (hasil.length > 0) {
         const teksGabungan = hasil.map((h) => h.konten).join('\n\n').trim();
         const sumber = hasil.find((h) => h.sumber !== 'teks')?.sumber || 'teks';
-        const balasan = await onPesanSiap({ jid, teks: teksGabungan, namaPengirim: item.namaPengirim, sumber });
+        const balasan = await onPesanSiap({ jid, teks: teksGabungan, namaPengirim: item.namaPengirim, sumber, fotoTanpaPesan: hasil.every((h) => h.tanpaPesan) });
         await kirimBeruntun(item.balasKe, balasan);
       }
     } catch (err) {
@@ -236,7 +238,7 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
     // MVP: full 1-on-1 saja (abaikan grup, status, broadcast, channel)
     const jid = tentukanJidIdentitas(msg.key);
     if (!jid) return;
-    if (!jidDiizinkan(jid, msg.key)) return;
+    if (!jidDiizinkan(jid, msg.key) && !adalahAdmin(jid)) return;
 
     const teks = ekstrakTeksPesan(msg.message);
     const infoMedia = deteksiMedia(msg.message);

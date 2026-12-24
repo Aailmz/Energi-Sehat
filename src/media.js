@@ -207,7 +207,8 @@ function buatMediaHandler(llm, { downloader = downloadMediaMessage, maxBytes = c
       '1. Jika FOTO MAKANAN/MINUMAN: sebutkan daftar menu yang terlihat, perkiraan porsi, estimasi total kalori (kkal), dan perkiraan makro (karbo, protein, lemak). Tegaskan bahwa ini estimasi visual.',
       '2. Jika FOTO ALAT KESEHATAN (tensi, timbangan, glukometer/gula darah): tulis angka persis yang terbaca (misal sistolik/diastolik/nadi, berat kg, gula mg/dL). Jangan menebak angka yang buram; tulis [tidak jelas].',
       '3. Jika SCREENSHOT OLAHRAGA (Strava, smartwatch, treadmill, dll): tulis jenis olahraga, durasi, jarak, kalori terbakar, atau detak jantung yang terlihat.',
-      '4. Jika foto lain: jelaskan singkat apa yang terlihat.',
+      '4. Jika poster promo atau pengumuman: salin isi pentingnya apa adanya (penawaran, syarat, tanggal berlaku), jangan menambah apa pun.',
+      '5. Jika foto lain: jelaskan singkat apa yang terlihat.',
       caption ? `Catatan dari user: "${caption}"` : '',
     ]
       .filter(Boolean)

@@ -64,6 +64,8 @@ const config = {
     jamRekapMingguanWib: process.env.JAM_REKAP_MINGGUAN_WIB || '19:30',
   },
 
+  // Nomor yang boleh mengatur promo lewat chat biasa dengan Esti (lihat src/admin.js)
+  adminJids: parseList(process.env.ADMIN_JIDS),
   whitelistJids: parseList(process.env.WHITELIST_JIDS),
   dbPath: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'energi-sehat.db'),
   dirData: path.join(__dirname, '..', 'data'),

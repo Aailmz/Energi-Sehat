@@ -344,6 +344,18 @@ function patokanTanggal(hariIni = tanggalHariIniISO()) {
   return `besok ${geserTanggal(hariIni, 1)}, lusa ${geserTanggal(hariIni, 2)}, Senin depan (awal minggu depan) ${geserTanggal(hariIni, 7 - urutan)}`;
 }
 
+function tanggalValid(tanggal) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(tanggal)) && geserTanggal('2000-01-01', selisihHariISO('2000-01-01', tanggal)) === tanggal;
+}
+
+/**
+ * "2026-12-25" -> "Jumat, 25 Des"
+ */
+function hariTanggalTampil(tanggal) {
+  const hari = hariLokal(new Date(`${tanggal}T12:00:00+07:00`));
+  return `${hari[0].toUpperCase()}${hari.slice(1)}, ${formatTanggalTampil(tanggal)}`;
+}
+
 /**
  * Kapan pengingat berikutnya benar-benar datang, misal "Jumat, 25 Des jam 06:00 (lusa)". Dihitung di kode karena AI
  * sering salah menebak harinya. Teks kosong kalau tidak ada jadwal.
@@ -359,13 +371,16 @@ function pengingatBerikutnya(jadwals, zona = 'WIB', sekarang = new Date()) {
       .sort()[0];
     if (jam) {
       const sebutan = ['hari ini', 'besok', 'lusa'][i];
-      return `${namaHari[0].toUpperCase()}${namaHari.slice(1)}, ${formatTanggalTampil(tanggal)} jam ${jam}${sebutan ? ` (${sebutan})` : ''}`;
+      return `${hariTanggalTampil(tanggal)} jam ${jam}${sebutan ? ` (${sebutan})` : ''}`;
     }
   }
   return '';
 }
 
 module.exports = {
+  geserTanggal,
+  tanggalValid,
+  hariTanggalTampil,
   pengingatBerikutnya,
   ZONA_WAKTU,
   ZONA_INDONESIA,

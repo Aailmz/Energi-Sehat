@@ -1,6 +1,6 @@
 const fs = require('fs');
 const config = require('./config');
-const { buatPromptGrillMe, buatPromptRefleksi, buatPromptOnboarding, buatPromptHarian, buatPromptTeamHore } = require('./prompts');
+const { buatPromptGrillMe, buatPromptRefleksi, buatPromptOnboarding, buatPromptHarian, buatPromptTeamHore, buatPromptAdmin, buatBlokAdmin } = require('./prompts');
 const {
   TOOLS_GRILL_ME,
   TOOLS_ONBOARDING,
@@ -8,9 +8,13 @@ const {
   TOOLS_TEAM_HORE,
   buatEksekutorTools,
   mulaiProgramSendiri,
+  TOOLS_ADMIN,
+  TOOLS_KHUSUS_ADMIN,
   hentikanTeamHore,
 } = require('./tools');
 const { buatAjakanSimpanNomor } = require('./komunitas');
+const { adalahAdmin } = require('./admin');
+const { bacaDetailPromo } = require('./promo');
 const { deteksiTandaBahaya, blokTandaBahaya } = require('./keselamatan');
 const { tanggalHariIniISO, selisihHariISO, zonaUser } = require('./waktu');
 const { POLA_BARIS_DAFTAR, pendekkanParagraf, terjemahkanPilihan } = require('./format');
@@ -119,6 +123,10 @@ const POLA_KLAIM_KOREKSI =
   /\b(?:udah|sudah|aku|saya)\s+(?:aku\s+|ku)?(?:benerin|betulin|perbaiki|perbaikin|koreksi|ubah|ubahin|ganti|gantiin|revisi|ralat|update|edit)\b|\b(?:udah|sudah|berhasil)\s+(?:di|ke)?(?:benerin|betulin|perbaiki|koreksi|ubah|ganti|revisi|update|edit)\b/i;
 // Pilihan dari evaluasi mingguan: rencananya harus benar-benar diubah, bukan cuma dijanjikan
 const POLA_PILIH_UBAH_RENCANA = /^\d\. (?:ringanin|naikin)\b/i;
+// Admin diberi tahu promonya sudah diurus ("udah aku pasang ya") padahal tool-nya belum dipanggil
+const TOOL_PROMO = ['atur_promo', 'matikan_promo'];
+const POLA_KLAIM_PROMO =
+  /\b(?:(?:udah|sudah)\s+(?:aku\s*|ku|di)?|aku\s+)(?:pasang|ganti|ubah|update|perpanjang|matikan|matiin|stop|hentikan|hapus|aktifkan|aktifin|nyalain)(?:in|kan)?\b|\bpromo(?:nya)?\b.{0,30}\b(?:udah|sudah|resmi)\b.{0,10}\b(?:terpasang|aktif|mati|berhenti|dimatikan)\b/i;
 const POLA_BERHENTI_HORE = /^\s*berhenti\s+(?:jadi\s+)?team\s+hore\s*[.!]*\s*$/i;
 const POLA_STOP_RINGKAS =
   /^(?:stop|berhenti|unsubscribe|udahan|jangan (?:kirim|chat|hubungi|kabarin|wa)(?: (?:aku|saya|pesan))?(?: lagi)?)(?: (?:aja|dong|ya|deh|dulu|lagi|kak|min))*[.!]*$/i;
@@ -275,7 +283,7 @@ function teksRiwayat(daftarPesan) {
  */
 function blokKembaliSetelahLama(user, tahap, hariIni = tanggalHariIniISO()) {
   const terakhir = String(user?.terakhir_interaksi || '').slice(0, 10);
-  if (!terakhir || tahap === 'SUPPORTER') return null;
+  if (!terakhir || tahap === 'SUPPORTER' || tahap === 'ADMIN') return null;
   const lama = selisihHariISO(terakhir, hariIni);
   if (tahap === 'HARIAN' && lama >= 2) {
     return (
@@ -422,8 +430,24 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
     return namaWa ? store.updateUser(jid, { profil: { nama_wa: namaWa } }) : store.getUser(jid);
   }
 
+  /**
+   * Admin yang belum ikut program tidak dibawa ke alur kenalan. Kalau nomornya dicopot dari ADMIN_JIDS, dia kembali jadi user biasa.
+   */
+  function sesuaikanStatusAdmin(user, admin) {
+    const p = user.profil || {};
+    if (admin && user.status === 'ONBOARDING' && !p._ikut_program && !p._sudah_refleksi && !p._tahap) return store.updateUser(user.jid, { status: 'ADMIN' });
+    if (!admin && user.status === 'ADMIN') return store.updateUser(user.jid, { status: store.getMemberYangDidukung(user.jid).length > 0 ? 'SUPPORTER' : 'ONBOARDING' });
+    return user;
+  }
+
+  function blokAdmin(user) {
+    const hariIni = tanggalHariIniISO(zonaUser(user));
+    return buatBlokAdmin({ promo: bacaDetailPromo(hariIni), terkirimHariIni: store.hitungPromoTerkirim(hariIni), hariIni });
+  }
+
   function pilihPromptDanTools(user, tahap, isPesanPertama, history = []) {
     const opsi = { catatOtomatis };
+    if (tahap === 'ADMIN') return { tools: TOOLS_KHUSUS_ADMIN, systemPrompt: buatPromptAdmin(user, isPesanPertama) };
     if (tahap === 'SUPPORTER') {
       const didukung = store
         .getMemberYangDidukung(user.jid)
@@ -501,6 +525,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
    */
   function perluAjakanSimpanNomor({ user, tahap, isPesanPertama, konteks, adaBahaya }) {
     if (adaBahaya || user?.profil?._kontak_terkirim || adaPesanTambahan(konteks)) return false;
+    if (tahap === 'ADMIN') return false;
     if (tahap === 'SUPPORTER') return Boolean(user?.nama) && store.getMemberYangDidukung(user.jid).length > 0;
     return tahap !== 'HARIAN' && !isPesanPertama;
   }
@@ -509,10 +534,12 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
    * Jalankan percakapan dengan AI (termasuk eksekusi tool & pengaman anti-klaim palsu).
    * Mengembalikan { isi } jika ada balasan final, atau { gagal: string[] } berisi pesan maaf.
    */
-  async function jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks, teksUser = '' }) {
+  async function jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks, teksUser = '', admin = false }) {
     const isOnboarding = tahap !== 'HARIAN';
     const toolSukses = new Set();
     let sudahTegurKlaim = false;
+    // Promo yang sudah telanjur diubah tetap dikonfirmasi walau AI gagal membalas, supaya admin tidak mengira perintahnya gagal
+    const gagal = (pesan) => (konteks.konfirmasiCadangan ? { isi: konteks.konfirmasiCadangan } : { gagal: [pesan] });
 
     for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
       let completion;
@@ -526,21 +553,21 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
         });
       } catch (err) {
         console.error(`❌ Error LLM (${tier}):`, err.message);
-        return { gagal: ['Maaf nih, koneksiku lagi agak bermasalah sebentar. Coba kirim ulang ya.'] };
+        return gagal('Maaf nih, koneksiku lagi agak bermasalah sebentar. Coba kirim ulang ya.');
       }
 
       const pesanAi = completion.choices?.[0]?.message;
       if (!pesanAi) {
-        return { gagal: ['Maaf, pesan barusan agak kepotong di aku. Bisa diulangi sebentar?'] };
+        return gagal('Maaf, pesan barusan agak kepotong di aku. Bisa diulangi sebentar?');
       }
       messages.push(pesanAi);
 
       if (!pesanAi.tool_calls || pesanAi.tool_calls.length === 0) {
         const isi = rapikanJawaban(pesanAi.content);
         if (!isi) {
-          return { gagal: ['Maaf, balasanku barusan kosong. Bisa coba kirim lagi?'] };
+          return gagal('Maaf, balasanku barusan kosong. Bisa coba kirim lagi?');
         }
-        const teguran = sudahTegurKlaim ? null : cekKlaimPalsu({ isi, tahap, toolSukses, teksUser });
+        const teguran = sudahTegurKlaim ? null : cekKlaimPalsu({ isi, tahap, toolSukses, teksUser, admin });
         if (teguran) {
           sudahTegurKlaim = true;
           messages.push({ role: 'user', content: teguran });
@@ -558,14 +585,21 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
     }
 
     console.error(`⚠️ Batas iterasi tool tercapai untuk ${jid} (${user.status})`);
-    return { gagal: ['Maaf, prosesnya kepanjangan di aku. Coba ulangi pesanmu dengan lebih singkat ya.'] };
+    return gagal('Maaf, prosesnya kepanjangan di aku. Coba ulangi pesanmu dengan lebih singkat ya.');
   }
 
   /**
    * Pengaman anti-klaim palsu: AI bilang "sudah dicatat/disimpan" padahal tool-nya belum berhasil dipanggil.
    * Mengembalikan pesan teguran (role user) atau null.
    */
-  function cekKlaimPalsu({ isi, tahap, toolSukses, teksUser = '' }) {
+  function cekKlaimPalsu({ isi, tahap, toolSukses, teksUser = '', admin = false }) {
+    if (TOOL_PROMO.some((n) => toolSukses.has(n))) return null;
+    if (admin && toolSukses.size === 0 && adaKlaim(isi, [POLA_KLAIM_PROMO])) {
+      return (
+        '[PESAN SISTEM] Kamu menyatakan promonya sudah dipasang, diubah, atau dimatikan, padahal `atur_promo` / `matikan_promo` belum dipanggil di giliran ini, jadi BELUM ada yang berubah. ' +
+        'Kalau itu yang diminta, panggil tool-nya SEKARANG. Kalau bukan soal promo atau kamu merujuk keadaan yang memang sudah ada, tulis ulang jawabanmu tanpa mengklaim baru mengubahnya. Jangan sebut pesan sistem ini.'
+      );
+    }
     const klaimRencana = adaKlaim(isi, [POLA_KLAIM_PLAN_TERSIMPAN, POLA_JANJI_INGATKAN, POLA_NIAT_SIMPAN]);
     if (tahap === 'SUSUN_RENCANA' && !toolSukses.has('simpan_plan_user') && klaimRencana) {
       return (
@@ -708,7 +742,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
    * Proses satu pesan masuk (sudah digabung jika beruntun, sudah ditranskrip jika VN, sudah dibaca jika Foto).
    * Mengembalikan array pesan balasan: teks, { kontak } untuk kartu kontak, atau { videoNote } untuk video note
    */
-  async function prosesPesan({ jid, teks: teksAsli, namaPengirim = null, sumber = 'teks' }) {
+  async function prosesPesan({ jid, teks: teksAsli, namaPengirim = null, sumber = 'teks', fotoTanpaPesan = false }) {
     const teks = terjemahkanPilihan(teksAsli, pesanBotBelumDibalas(jid));
 
     // 1. Cek kode aktivasi / berhenti Team Hore terlebih dahulu
@@ -720,9 +754,11 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
     if (balasanHapus) return balasanHapus;
 
     await tungguEkstraksi(jid);
-    const user = pastikanUserBaru(jid, namaPengirim);
+    const admin = adalahAdmin(jid);
+    const user = sesuaikanStatusAdmin(pastikanUserBaru(jid, namaPengirim), admin);
 
-    if (POLA_STOP_PROMO.test(normalisasiPerintah(teks))) {
+    // Dari admin, "stop promo" berarti mematikan promonya untuk semua orang (ditangani AI)
+    if (!admin && POLA_STOP_PROMO.test(normalisasiPerintah(teks))) {
       store.updateUser(jid, { profil: { _tanpa_promo: true } });
       const balasan = ['Siap, info promonya aku stop ya 👌'];
       catatGiliran(jid, teks, balasan);
@@ -748,29 +784,35 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
     }
 
     const isSupporter = user.status === 'SUPPORTER';
-    const tier = isOnboarding || isSupporter ? 'smart' : 'cheap';
+    const tier = user.status === 'AKTIF' ? 'cheap' : 'smart';
     let tahap = 'HARIAN';
-    if (isSupporter) tahap = 'SUPPORTER';
+    if (isSupporter || user.status === 'ADMIN') tahap = user.status;
     else if (isOnboarding) tahap = tentukanTahapOnboarding(user, history, teks);
     const tandaBahaya = deteksiTandaBahaya(teks);
-    const { tools, systemPrompt: promptDasar } = pilihPromptDanTools(user, tahap, isPesanPertama, history);
+    const { tools: toolsDasar, systemPrompt: promptDasar } = pilihPromptDanTools(user, tahap, isPesanPertama, history);
+    const tools = admin ? [...toolsDasar, ...TOOLS_ADMIN] : toolsDasar;
     // Blok situasional ditaruh paling akhir; tanda bahaya paling bawah agar paling diprioritaskan
-    const systemPrompt = [promptDasar, blokKembaliSetelahLama(user, tahap), blokTandaBahaya(tandaBahaya)]
+    const systemPrompt = [promptDasar, blokKembaliSetelahLama(user, tahap), admin ? blokAdmin(user) : null, blokTandaBahaya(tandaBahaya)]
       .filter(Boolean)
       .join('\n\n');
 
     const messages = [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: teks }];
-    const konteks = { jid, sumber, teksUser: teks, pesanTambahan: [], pesanSebelum: [] };
-    const hasil = await jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks, teksUser: teks });
+    const konteks = { jid, sumber, fotoTanpaPesan, teksUser: teks, pesanTambahan: [], pesanSebelum: [] };
+    const hasil = await jalankanPercakapanAi({ jid, user, tahap, tier, tools, messages, konteks, teksUser: teks, admin });
     if (hasil.gagal) return hasil.gagal;
 
     const adaBahaya = tandaBahaya.length > 0;
     // Saat ada tanda bahaya AI menyingkirkan topik program, jadi tawarannya belum benar-benar disampaikan
-    if (isOnboarding && !adaBahaya) simpanPenandaTahap(jid, user, tahap);
+    if (isOnboarding && !adaBahaya && !konteks.urusanAdmin) simpanPenandaTahap(jid, user, tahap);
     const userKini = store.getUser(jid);
     const situasi = { user: userKini, tahap, isPesanPertama, konteks, adaBahaya };
     let isi = hasil.isi;
-    if (perluVideoSambutan(situasi)) {
+    if (konteks.urusanAdmin) {
+      // Giliran mengurus promo tidak ditempeli video sambutan atau kartu kontak. Contoh pesan promo sudah terkirim sebagai bubble sendiri,
+      // jadi kalau AI ikut menulisnya, buang supaya tidak dobel
+      const contoh = konteks.pesanTambahan.join('\n\n').split('\n\n');
+      isi = isi.split(/\n\s*\n/).filter((p) => !contoh.includes(p.trim()) && !(contoh.length > 1 && /\blagi ada \*/.test(p))).join('\n\n') || konteks.konfirmasiCadangan || isi;
+    } else if (perluVideoSambutan(situasi)) {
       konteks.pesanSebelum.push({ videoNote: config.videoSambutan });
       store.updateUser(jid, { profil: { _video_terkirim: true } });
     } else if (perluAjakanSimpanNomor(situasi)) {
@@ -786,7 +828,7 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
     store.sentuhInteraksi(jid);
 
     // Team Hore bukan peserta: profil kesehatannya tidak dicatat, kecuali dia baru saja memilih mulai program sendiri
-    if (userKini?.status !== 'SUPPORTER') {
+    if (!['SUPPORTER', 'ADMIN'].includes(userKini?.status) && !konteks.urusanAdmin) {
       const pesanSebelumnya = [...history].reverse().find((h) => h.role === 'assistant')?.content || '';
       jadwalkanEkstraksi(jid, teks, hasil.isi, pesanSebelumnya);
     }

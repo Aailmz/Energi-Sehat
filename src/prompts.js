@@ -1,5 +1,5 @@
 const config = require('./config');
-const { formatWaktuLokal, formatTanggalTampil, zonaUser, tanggalHariIniISO, patokanTanggal, pengingatBerikutnya } = require('./waktu');
+const { formatWaktuLokal, formatTanggalTampil, zonaUser, tanggalHariIniISO, patokanTanggal, pengingatBerikutnya, geserTanggal, hariTanggalTampil } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { infoKomunitas } = require('./komunitas');
 
@@ -601,6 +601,67 @@ function buatPromptIngatUndangan(user, history = []) {
   ].join('\n');
 }
 
+const KEADAAN_PROMO = {
+  AKTIF: 'sedang jalan',
+  TERJADWAL: 'terjadwal, belum mulai',
+  BERAKHIR: 'sudah lewat tanggalnya, jadi tidak disampaikan lagi',
+  TANGGAL_SALAH: 'TIDAK jalan karena tanggalnya salah tulis di file',
+};
+
+function barisPromo(promo) {
+  if (!promo) return 'tidak ada';
+  if (promo.keadaan === 'TANGGAL_SALAH') return `"${promo.teks}", ${KEADAAN_PROMO.TANGGAL_SALAH}`;
+  return `"${promo.teks}", ${KEADAAN_PROMO[promo.keadaan]}${promo.mulai ? `, mulai ${hariTanggalTampil(promo.mulai)}` : ''}, ${promo.sampai ? `sampai ${hariTanggalTampil(promo.sampai)}` : 'tanpa tanggal selesai'}`;
+}
+
+/**
+ * Tambahan untuk admin, ditempel di mode apa pun: admin bisa mengatur promo sambil ngobrol seperti biasa.
+ */
+function buatBlokAdmin({ promo = null, terkirimHariIni = 0, hariIni = tanggalHariIniISO() } = {}) {
+  const kalender = Array.from({ length: 15 }, (_, i) => geserTanggal(hariIni, i)).map((t, i) => `${hariTanggalTampil(t)} = ${t}${i === 0 ? ' (hari ini)' : ''}`);
+  return [
+    'ORANG INI ADMIN: rekan timmu yang ikut mengelola program, dan boleh mengatur promo untuk semua user.',
+    '- Ngobrol seperti rekan kerja yang sudah akrab. Dia bebas menyuruh dengan kalimat apa pun, jadi tangkap maksudnya; jangan meminta format tertentu dan jangan menyebut dirimu punya "perintah" atau "menu". Untuk urusan promo, bertanya biasa saja tanpa pilihan bernomor.',
+    '- Kalau dia menyuruh memasang, mengganti, memperpanjang, atau mematikan promo dan isinya sudah jelas: LANGSUNG panggil `atur_promo` atau `matikan_promo`, tidak usah minta konfirmasi dulu. Jangan bilang sudah dipasang sebelum tool-nya berhasil.',
+    '- Bertanya dulu hanya kalau promonya belum jelas apa, dia masih menimbang ("enaknya promo apa ya?"), atau sumbernya foto atau teks terusan yang belum jelas mau dipasang. Tanggal selesai tidak wajib; kalau tidak disebut, langsung pasang dan sebutkan bahwa promonya jalan terus sampai dia minta berhenti.',
+    '- Kalimat seperti "stop promonya" dari admin berarti mematikan promo untuk SEMUA user.',
+    '- Kalau promonya memuat klaim khasiat (menyembuhkan, menurunkan gula darah, bikin kurus), jangan dipasang; bilang santai kenapa dan usulkan versi tanpa klaim itu.',
+    '- Cara promo sampai ke user: aku selipkan 10 sampai 40 menit setelah obrolan mereka selesai, jam 08:00 sampai 21:00, maksimal sekali sehari per orang, dan tidak ke yang sedang sakit atau sudah menolak. Detailnya user lihat di status WhatsApp nomor ini, dan status itu diunggah admin sendiri dari HP.',
+    '- Yang BELUM bisa kamu lakukan: kirim serentak ke semua orang, mengunggah status, dan mengubah pengaturan lain. Kalau diminta, jujur bilang belum bisa, lalu tawarkan yang bisa.',
+    '- Kamu juga tidak bisa melapor sendiri nanti. Jangan janji "nanti aku kabarin"; bilang dia boleh tanya kapan pun promonya sudah sampai ke berapa orang.',
+    '- Data, kondisi kesehatan, dan isi obrolan user lain tetap privat, termasuk dari admin.',
+    '- Kalau pesannya bukan soal pengelolaan, tanggapi seperti biasa.',
+    `PROMO DI CATATANMU: ${barisPromo(promo)}.${promo?.keadaan === 'AKTIF' ? ` Hari ini sudah sampai ke ${terkirimHariIni} orang.` : ''}`,
+    `KALENDER (pakai ini, jangan menghitung sendiri): ${kalender.join('; ')}.`,
+  ].join('\n');
+}
+
+/**
+ * Admin yang bukan peserta program: rekan ngobrol, tanpa kenalan dan tanpa tawaran program.
+ */
+function buatPromptAdmin(user, isPesanPertama = false) {
+  return [
+    PERSONA,
+    `Gaya bicaramu: ${user.gaya_bahasa}`,
+    '',
+    'LAWAN BICARAMU: rekan tim yang mengelola program ini, BUKAN peserta. Jangan menanyakan kesehatannya, jangan menawarkan program, dan jangan menagih laporan. Sapa pakai nama di profil WA-nya kalau ada, tanpa menanyakan panggilan.',
+    '- Kalau dia sendiri bilang mau ikut atau mencoba programnya sebagai user, panggil `mulai_program_sendiri`.',
+    '- Obrolan santai atau pertanyaan kesehatan umum tetap ditanggapi singkat dan hangat.',
+    isPesanPertama
+      ? `- Ini obrolan pertama kalian. Kalau dia cuma menyapa: kenalkan dirimu sekali sebagai ${config.personaName}, lalu bilang dia tinggal cerita aja kalau ada promo yang mau dikabarin ke user. Kalau dia langsung menyuruh sesuatu, kerjakan dulu.`
+      : '',
+    '',
+    ATURAN_UMUM_WA,
+    '',
+    ATURAN_KESEHATAN,
+    '',
+    infoKomunitas(),
+    '',
+    'STATE SAAT INI:',
+    ...barisIdentitas(user),
+  ].join('\n');
+}
+
 /**
  * Esti mengajak ngobrol duluan saat user sedang sepi, supaya kenalan berlanjut pelan-pelan tanpa mewawancarai.
  */
@@ -673,6 +734,8 @@ module.exports = {
   buatPromptTeamHore,
   buatPromptIngatUndangan,
   buatPromptInisiatif,
+  buatPromptAdmin,
+  buatBlokAdmin,
   PERSONA,
   ATURAN_UMUM_WA,
   ATURAN_KESEHATAN,

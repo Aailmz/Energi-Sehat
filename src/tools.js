@@ -9,11 +9,15 @@ const {
   zonaUser,
   tebakTanggalMulaiDariTeks,
   pengingatBerikutnya,
+  tanggalValid,
+  hariTanggalTampil,
 } = require('./waktu');
 const { sedangJeda, jedaTerjadwal, JEDA_TANPA_BATAS } = require('./db');
 const { buatKartuRencana } = require('./kartu');
 const { CONTOH_TEAM_HORE, ARAHAN_TEAM_HORE } = require('./prompts');
 const { buatTeksInfoKomunitas } = require('./komunitas');
+const { adalahAdmin } = require('./admin');
+const { MAKS_KARAKTER_PROMO, bacaDetailPromo, simpanPromo, rapikanTeksPromo, buatTeksPromoPenutup } = require('./promo');
 
 function catatanPengingatPertama(jadwals, zona, sekarang = new Date()) {
   const kapan = pengingatBerikutnya(jadwals, zona, sekarang);
@@ -70,6 +74,29 @@ const TOOLS_TEAM_HORE = [
   TOOL_INFO_KOMUNITAS,
   fn('mulai_program_sendiri', 'Daftarkan Team Hore ini untuk didampingi dengan programnya sendiri. Panggil begitu dia bilang mau ikut atau mulai.'),
   fn('berhenti_team_hore', 'Hentikan semua kabar Team Hore untuk orang ini. Panggil begitu dia minta berhenti dikabari dengan kalimat apa pun.'),
+];
+
+// Ditambahkan ke tools biasa kalau yang chat adalah admin
+const TOOLS_ADMIN = [
+  fn(
+    'atur_promo',
+    'Pasang promo baru, ganti isinya, atau ubah tanggalnya. Berlaku untuk SEMUA user dan langsung aktif. Panggil begitu admin jelas menyuruh, isi hanya bagian yang berubah.',
+    {
+      isi: {
+        type: 'string',
+        description: `Inti promo, maksimal ${MAKS_KARAKTER_PROMO} karakter, ditulis sebagai potongan kalimat yang pas disambung setelah "lagi ada ...", misal "diskon 20% di gym partner". Pakai angka dan syarat persis dari admin, tanpa link dan tanpa tanggal. Kosongkan kalau hanya tanggalnya yang berubah.`,
+      },
+      mulai: { type: 'string', description: 'Tanggal mulai YYYY-MM-DD dari KALENDER. Isi hanya kalau admin menyebut mulainya nanti, bukan hari ini.' },
+      sampai: { type: 'string', description: 'Tanggal terakhir berlaku YYYY-MM-DD dari KALENDER, kalau disebut admin.' },
+      tanpa_batas: { type: 'boolean', description: 'true kalau admin minta tanggal selesainya dihilangkan.' },
+      promo_lain: { type: 'boolean', description: 'true kalau ini promo berbeda yang menggantikan promo lama, bukan ralat, sehingga tanggal promo lama tidak dipakai.' },
+    },
+  ),
+  fn('matikan_promo', 'Hentikan promo yang sedang aktif atau terjadwal untuk SEMUA user. Panggil begitu admin bilang promonya selesai, dimatikan, atau dibatalkan.'),
+];
+// Untuk admin yang bukan peserta
+const TOOLS_KHUSUS_ADMIN = [
+  fn('mulai_program_sendiri', 'Daftarkan admin ini sebagai peserta program. Panggil HANYA kalau dia sendiri bilang mau ikut atau mau mencoba programnya sebagai user.'),
 ];
 
 const SCHEMA_JADWAL_ITEM = {
@@ -276,6 +303,8 @@ const SCHEMA_CATATAN_KEAMANAN = {
   type: 'string',
   description: 'Hal yang harus dihindari atau tanda harus berhenti berdasarkan kondisi fisik/cedera user. Kalimat PERTAMA maksimal 12 kata dan paling penting karena tampil di kartu, misal "Berhenti kalau lutut nyeri atau dada sesak."; detail lain di kalimat berikutnya.',
 };
+
+const BUKAN_ADMIN = { ok: false, error: 'BUKAN_ADMIN: orang ini tidak boleh mengatur promo.' };
 
 const KATEGORI_LOG = ['olahraga', 'makanan', 'tensi', 'gula_darah', 'berat_badan', 'rokok', 'tidur', 'air', 'checkin', 'izin', 'lainnya'];
 const POLA_TANGGAL_ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -637,7 +666,7 @@ function lampirkanUndangan(store, ctx) {
  */
 function mulaiProgramSendiri(store, jid) {
   store.resetHistory(jid);
-  return store.updateUser(jid, { status: 'ONBOARDING', terakhir_interaksi: tanggalHariIniISO() });
+  return store.updateUser(jid, { status: 'ONBOARDING', terakhir_interaksi: tanggalHariIniISO(), profil: { _ikut_program: true } });
 }
 
 function hentikanTeamHore(store, jid) {
@@ -885,6 +914,64 @@ function buatEksekutorTools(store) {
       return { ok: true, catatan: 'Sudah diatur. Konfirmasi singkat, dan sebut pengingat rutinitasnya tetap jalan.' };
     },
 
+    async atur_promo(args, ctx) {
+      if (!adalahAdmin(ctx.jid)) return BUKAN_ADMIN;
+      ctx.urusanAdmin = true;
+      if (ctx.fotoTanpaPesan) {
+        return { ok: false, error: 'TANYA_DULU: admin baru mengirim fotonya tanpa pesan apa pun, jadi belum tentu mau dipasang. Sebut singkat promo yang kebaca di foto, lalu tanya mau dipasang atau tidak.' };
+      }
+      const hariIni = tanggalHariIniISO(zonaUser(store.getUser(ctx.jid)));
+      const lama = bacaDetailPromo(hariIni);
+      const teks = rapikanTeksPromo(args.isi) || lama?.teks || '';
+      if (!teks) return { ok: false, error: 'ISI_KOSONG: belum ada promo yang bisa diubah. Tanyakan dulu promonya apa.' };
+      if (/https?:|www\.|wa\.me|\.(?:com|id|net)\b/i.test(teks)) return { ok: false, error: 'ADA_LINK: isi promo tidak boleh memuat link. Tulis intinya saja, linknya ditaruh admin di status WhatsApp.' };
+      if (teks.length > MAKS_KARAKTER_PROMO) {
+        return { ok: false, error: `KEPANJANGAN: ${teks.length} karakter, maksimal ${MAKS_KARAKTER_PROMO}. Ringkas sendiri ke intinya tanpa mengubah angka, lalu panggil ulang. Detail lainnya cukup di status WhatsApp.` };
+      }
+
+      const isiBaru = teks !== lama?.teks;
+      const lamaBerlaku = ['AKTIF', 'TERJADWAL'].includes(lama?.keadaan);
+      // Ralat isi tidak boleh diam-diam menghilangkan tanggal: promo yang dijadwalkan Jumat bisa jadi aktif hari ini
+      const tanggalLama = [lama?.mulai > hariIni && !args.mulai ? `mulai: ${lama.mulai}` : '', lama?.sampai && !args.sampai && args.tanpa_batas !== true ? `sampai: ${lama.sampai}` : ''].filter(Boolean);
+      if (isiBaru && lamaBerlaku && tanggalLama.length > 0 && args.promo_lain !== true) {
+        return {
+          ok: false,
+          error: `TANGGAL_LAMA: promo sebelumnya punya ${tanggalLama.join(', ')}. Kalau ini ralat atau ganti kata-kata, panggil ulang dengan tanggal itu juga. Kalau ini promo yang berbeda, panggil ulang dengan \`promo_lain: true\`.`,
+        };
+      }
+      const masihBerlaku = lamaBerlaku && !isiBaru;
+      let mulai = args.mulai || (masihBerlaku ? lama.mulai : null);
+      const sampai = args.tanpa_batas === true ? null : args.sampai || (masihBerlaku ? lama.sampai : null);
+      if ([mulai, sampai].some((t) => t && !tanggalValid(t))) return { ok: false, error: 'TANGGAL_SALAH: pakai format YYYY-MM-DD dari KALENDER.' };
+      if (mulai && mulai <= hariIni) mulai = null;
+      if (sampai && sampai < (mulai || hariIni)) return { ok: false, error: `TANGGAL_LEWAT: ${hariTanggalTampil(sampai)} sudah lewat atau lebih awal dari tanggal mulainya. Tanyakan tanggal yang benar.` };
+
+      simpanPromo({ teks, mulai, sampai });
+      ctx.konfirmasiCadangan = `Sip, promonya udah kepasang${mulai ? ` mulai ${hariTanggalTampil(mulai)}` : ''}, ${sampai ? `sampai ${hariTanggalTampil(sampai)}` : 'jalan terus sampai kamu minta berhenti'} ya 👌`;
+      if (isiBaru) ctx.pesanTambahan.push(buatTeksPromoPenutup(teks, { hariIni: mulai || hariIni }));
+      return {
+        ok: true,
+        isi: teks,
+        mulai: mulai ? hariTanggalTampil(mulai) : 'sekarang',
+        sampai: sampai ? hariTanggalTampil(sampai) : 'belum ada tanggal selesai, jalan terus sampai dimatikan',
+        catatan:
+          'Balas seperti rekan kerja di chat: SATU paragraf, maksimal 25 kata, sebut berlaku sampai kapan sesuai data di atas. Jangan mengulang isi promonya dan jangan menjelaskan cara kerjanya. ' +
+          (isiBaru
+            ? 'Contoh pesan untuk user otomatis terkirim tepat di bawah balasanmu. Contoh balasan: "Sip, udah jalan sampai Minggu 27 Des ya 🙌 Detailnya jangan lupa ditaruh di status. User nanti dapetnya kayak gini 👇"'
+            : 'Contoh balasan: "Oke, aku panjangin sampai Kamis 31 Des ya 👌"'),
+      };
+    },
+
+    async matikan_promo(args, ctx) {
+      if (!adalahAdmin(ctx.jid)) return BUKAN_ADMIN;
+      ctx.urusanAdmin = true;
+      const lama = bacaDetailPromo();
+      if (!lama) return { ok: true, catatan: 'Memang sedang tidak ada promo. Sampaikan santai.' };
+      simpanPromo();
+      ctx.konfirmasiCadangan = 'Oke, promonya udah aku matiin buat semua user 👌';
+      return { ok: true, promo_dimatikan: lama.teks, catatan: 'Sudah mati untuk semua user. Balas 1 kalimat santai, sekalian ingatkan hapus statusnya kalau masih terpasang.' };
+    },
+
     async ubah_gaya_bahasa(args, ctx) {
       store.updateUser(ctx.jid, { gaya_bahasa: args.gaya_bahasa });
       return { ok: true, gaya_bahasa: args.gaya_bahasa };
@@ -938,7 +1025,7 @@ function buatEksekutorTools(store) {
 
     async mulai_program_sendiri(args, ctx) {
       const user = store.getUser(ctx.jid);
-      if (user?.status !== 'SUPPORTER') return { ok: false, error: 'SUDAH_TERDAFTAR: orang ini sudah punya pendampingan sendiri.' };
+      if (!['SUPPORTER', 'ADMIN'].includes(user?.status)) return { ok: false, error: 'SUDAH_TERDAFTAR: orang ini sudah punya pendampingan sendiri.' };
       mulaiProgramSendiri(store, ctx.jid);
       return {
         ok: true,
@@ -972,6 +1059,8 @@ module.exports = {
   TOOLS_TEAM_HORE,
   buatEksekutorTools,
   mulaiProgramSendiri,
+  TOOLS_ADMIN,
+  TOOLS_KHUSUS_ADMIN,
   hentikanTeamHore,
   buatTemplateUndanganTeamHore,
   kumpulkanUpdateProfil,

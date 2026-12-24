@@ -1,34 +1,75 @@
 const fs = require('fs');
+const path = require('path');
 const config = require('./config');
-const { tanggalHariIniISO } = require('./waktu');
+const { tanggalHariIniISO, tanggalValid } = require('./waktu');
 
 /**
- * Promo aktif, diisi manual di file teks (default data/promo.txt) dan dibaca ulang setiap kali dipakai, jadi tidak perlu restart.
- * Baris berawalan "#" diabaikan. Baris "sampai: 2026-12-31" (opsional) mematikan promo otomatis setelah tanggal itu.
+ * Promo disimpan di file teks (default data/promo.txt) dan dibaca ulang setiap kali dipakai, jadi tidak perlu restart.
+ * Diisi lewat chat admin atau diedit langsung. Baris berawalan "#" diabaikan; "mulai: 2026-12-25" dan "sampai: 2026-12-31" opsional.
  * File kosong atau tidak ada = tidak ada promo, dan Esti tidak menyebut promo sama sekali.
  */
-function bacaPromo(hariIni = tanggalHariIniISO()) {
-  let isi;
+function bacaFile() {
   try {
-    isi = fs.readFileSync(config.filePromo, 'utf8');
+    return fs.readFileSync(config.filePromo, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).map((b) => b.trim()).filter(Boolean);
   } catch {
-    return null;
+    return [];
   }
+}
+
+/**
+ * Promo yang tertulis di file beserta keadaannya: AKTIF, TERJADWAL, BERAKHIR, atau TANGGAL_SALAH. Null kalau tidak ada.
+ */
+function bacaDetailPromo(hariIni = tanggalHariIniISO()) {
+  const tanggal = { mulai: null, sampai: null };
   const teks = [];
-  for (const baris of isi.replace(/^\uFEFF/, '').split(/\r?\n/).map((b) => b.trim())) {
-    if (!baris || baris.startsWith('#')) continue;
-    const sampai = /^sampai\s*:\s*(.*)$/i.exec(baris);
-    if (!sampai) {
-      teks.push(baris);
-      continue;
-    }
-    // Tanggal yang salah tulis dianggap sudah lewat: lebih baik diam daripada menjanjikan promo basi
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(sampai[1]) || sampai[1] < hariIni) return null;
+  for (const baris of bacaFile()) {
+    if (baris.startsWith('#')) continue;
+    const m = /^(mulai|sampai)\s*:\s*(.*)$/i.exec(baris);
+    if (m) tanggal[m[1].toLowerCase()] = m[2];
+    else teks.push(baris);
   }
-  return teks.join(' ').trim() || null;
+  if (teks.length === 0) return null;
+  const { mulai, sampai } = tanggal;
+  let keadaan = 'AKTIF';
+  // Tanggal yang salah tulis tidak dianggap aktif: lebih baik diam daripada menjanjikan promo basi
+  if ([mulai, sampai].some((t) => t !== null && !tanggalValid(t))) keadaan = 'TANGGAL_SALAH';
+  else if (sampai && sampai < hariIni) keadaan = 'BERAKHIR';
+  else if (mulai && mulai > hariIni) keadaan = 'TERJADWAL';
+  return { teks: teks.join(' '), mulai, sampai, keadaan };
+}
+
+function bacaPromo(hariIni = tanggalHariIniISO()) {
+  const promo = bacaDetailPromo(hariIni);
+  return promo?.keadaan === 'AKTIF' ? promo.teks : null;
+}
+
+/**
+ * Tulis promo baru (atau kosongkan kalau tanpa teks). Baris komentar yang ada di file dipertahankan.
+ */
+function simpanPromo({ teks = '', mulai = null, sampai = null } = {}) {
+  const isi = [...bacaFile().filter((b) => b.startsWith('#')), teks && mulai ? `mulai: ${mulai}` : '', teks && sampai ? `sampai: ${sampai}` : '', teks].filter(Boolean);
+  fs.mkdirSync(path.dirname(config.filePromo), { recursive: true });
+  // Lewat file sementara supaya bot tidak pernah membaca promo yang baru tertulis separuh
+  const sementara = `${config.filePromo}.tmp`;
+  fs.writeFileSync(sementara, `${isi.join('\n')}\n`);
+  fs.renameSync(sementara, config.filePromo);
 }
 
 const PEMBUKA_PROMO = ['🎁 Oh ya, lagi ada', '✨ Eh, jangan kelewat ya, lagi ada', '🎉 Kabar baik, lagi ada'];
+// Supaya paragrafnya tetap muat 3 baris di layar HP
+const MAKS_KARAKTER_PROMO = 80;
+
+/**
+ * Rapikan promo dari chat admin supaya pas disambung setelah "lagi ada ..." dan aman ditulis sebagai satu baris file.
+ */
+function rapikanTeksPromo(teks) {
+  return String(teks ?? '')
+    .replaceAll(/[*_~`#]/g, '')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:(?:mulai|sampai)\s*:\s*|(?:lagi\s+)?ada\s+(?=\S))+/i, '')
+    .replace(/[\s.,!]+$/, '');
+}
 
 /**
  * Pesan penutup obrolan: ajak cek status WhatsApp. Tidak perlu tahu nomor sudah disimpan atau belum.
@@ -44,4 +85,4 @@ function buatTeksPromoPenutup(promo, { hariIni = tanggalHariIniISO(), perluJagaG
     .join('\n\n');
 }
 
-module.exports = { bacaPromo, buatTeksPromoPenutup };
+module.exports = { MAKS_KARAKTER_PROMO, bacaPromo, bacaDetailPromo, simpanPromo, rapikanTeksPromo, buatTeksPromoPenutup };

@@ -615,6 +615,13 @@ function buatDb(lokasiDb) {
       .map((r) => r.jid);
   }
 
+  /**
+   * Berapa orang yang sudah menerima info promo di tanggal itu.
+   */
+  function hitungPromoTerkirim(tanggal) {
+    return db.prepare("SELECT COUNT(*) AS jumlah FROM users WHERE json_extract(profil_json, '$._promo_terakhir') = ?").get(tanggal).jumlah;
+  }
+
   function resetHistory(jid) {
     db.prepare('DELETE FROM chat_history WHERE jid = ?').run(jid);
   }
@@ -669,6 +676,7 @@ function buatDb(lokasiDb) {
     getHistory,
     getWaktuPesanTerakhir,
     listObrolanBaruSelesai,
+    hitungPromoTerkirim,
     resetHistory,
     hapusUser,
   };

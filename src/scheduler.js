@@ -379,7 +379,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
     let terkirim = 0;
     for (const jid of store.listObrolanBaruSelesai(menitLalu(PROMO_MAKS_MENIT), menitLalu(PROMO_SETELAH_MENIT))) {
       const user = store.getUser(jid);
-      if (!user) continue;
+      if (!user || user.status === 'ADMIN') continue;
       const zona = zonaUser(user);
       const tgl = tanggalISO(sekarang, zona);
       const jam = jamMenitLokal(sekarang, zona);
