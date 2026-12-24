@@ -8,7 +8,7 @@ const POLA_BARIS_DAFTAR = /^(?:[-•*]|\d+[.)])\s+/;
 // Kalimat + emoji yang menempel di belakangnya ("Mantap! 🎉") dihitung satu kesatuan. Emoji yang disusul huruf besar
 // ("bentar lagi 😄 Targetnya tetap") juga dianggap akhir kalimat karena di chat sering menggantikan titik.
 const EMOJI = '\\p{Extended_Pictographic}[\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\u200D\\uFE0F]*';
-const POLA_KALIMAT = new RegExp(`.+?(?:(?<!\\b(?:dr|drg|prof|no|jl))[.!?]+["')*_]*(?:\\s*${EMOJI})*(?=\\s|$)|${EMOJI}(?=\\s+[*_]?\\p{Lu})|$)`, 'gsu');
+const POLA_KALIMAT = new RegExp(`.+?(?:(?<!\\b(?:dr|drg|prof|no|jl|min|maks|s\\.d))[.!?]+["')*_]*(?:\\s*${EMOJI})*(?=\\s|$)|${EMOJI}(?=\\s+[*_]?\\p{Lu})|$)`, 'gsu');
 
 // Kalimat tunggal yang kepanjangan dipenggal di kata sambungnya: "..., jadi ..." -> "... . Jadi ..."
 const POLA_SAMBUNGAN = /,\s+(?=(?:jadi|tapi|terus|makanya|soalnya|karena)\s)/i;
