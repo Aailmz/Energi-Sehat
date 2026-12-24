@@ -2561,3 +2561,148 @@ test('video note: library mengirimnya sebagai video note (ptv), dan kegagalannya
   config.chat.jedaBalasMs = semula;
   assert.deepEqual(terkirim, ['Halo, salam kenal!']);
 });
+
+// ========== ADMIN LEWAT CHAT ==========
+
+async function sebagaiAdmin(nomor, jalankan) {
+  const semula = config.adminJids;
+  config.adminJids = nomor;
+  try {
+    return await jalankan();
+  } finally {
+    config.adminJids = semula;
+  }
+}
+
+test('admin: nomor dikenali walau penulisannya beda, dan tidak tertukar dengan nomor lain', () => {
+  const { adalahAdmin } = require('../src/admin');
+  const jid = '6281234567890@s.whatsapp.net';
+  for (const tulis of ['6281234567890', '0812-3456-7890', '+62 812 3456 7890', jid]) assert.equal(adalahAdmin(jid, [tulis]), true, tulis);
+  for (const tulis of ['628123456789', '62812345678901', 'abc', '6281234567890@lid']) assert.equal(adalahAdmin(jid, [tulis]), false, tulis);
+  assert.equal(adalahAdmin('6281234567890@lid', ['6281234567890']), false); // LID bukan nomor HP
+  assert.equal(adalahAdmin(jid, []), false);
+});
+
+test('admin: ngobrol biasa untuk pasang, ubah tanggal, dan mematikan promo, tanpa masuk alur kenalan', async () => {
+  const { bacaDetailPromo, bacaPromo } = require('../src/promo');
+  const { geserTanggal, tanggalHariIniISO } = require('../src/waktu');
+  const hariIni = tanggalHariIniISO();
+  const [minggu, nanti] = [geserTanggal(hariIni, 4), geserTanggal(hariIni, 10)];
+  const jid = '628970@s.whatsapp.net';
+  await denganFile('filePromo', '# catatan tim\n', (file) =>
+    sebagaiAdmin(['0897-0'], async () => {
+      const store = buatDb(':memory:');
+      const kirim = async (teks, naskah, pesan = []) => {
+        const llm = llmBerurutan(naskah);
+        const rekam = { panggilChat: (arg) => { pesan.push(arg); return llm.panggilChat(arg); } };
+        return buatAgent({ store, llm: rekam, ekstraktor: { jalankan: async () => assert.fail('profil admin tidak diekstrak') } }).prosesPesan({ jid, teks, namaPengirim: 'Rara' });
+      };
+
+      // AI mengaku sudah memasang tanpa memanggil tool: ditegur, lalu benar-benar dipasang
+      const panggilan = [];
+      const pasang = await kirim('eh pasangin promo dong, diskon 20% di gym partner sampe minggu', ['Siap, udah aku pasang ya!', { tool: 'atur_promo', args: { isi: '*diskon 20% di gym partner.*', sampai: minggu } }, 'Beres! Nanti user dapetnya kayak gini 👇\n\n🎉 Kabar baik, lagi ada *diskon 20% di gym partner*'], panggilan);
+      assert.equal(store.getUser(jid).status, 'ADMIN');
+      assert.match(panggilan[0].messages[0].content, /ORANG INI ADMIN[\s\S]*PROMO DI CATATANMU: tidak ada/);
+      assert.deepEqual(bacaDetailPromo(hariIni), { teks: 'diskon 20% di gym partner', mulai: null, sampai: minggu, keadaan: 'AKTIF' });
+      assert.match(fs.readFileSync(file, 'utf8'), /^# catatan tim\n/); // catatan di file tidak hilang
+      assert.deepEqual([pasang.length, pasang[0]], [2, 'Beres! Nanti user dapetnya kayak gini 👇']); // contoh yang ditulis ulang AI dibuang
+      assert.match(pasang[1], /lagi ada \*diskon 20% di gym partner\*/); // contoh persis yang diterima user
+
+      const perpanjang = await kirim('perpanjang seminggu lagi deh', [{ tool: 'atur_promo', args: { sampai: nanti } }, 'Oke, aku perpanjang ya!']);
+      assert.equal(perpanjang.length, 1);
+      assert.equal(bacaDetailPromo(hariIni).sampai, nanti);
+      assert.equal(bacaPromo(geserTanggal(nanti, 1)), null);
+
+      // Koneksi AI putus setelah promonya telanjur berubah: tetap dikonfirmasi, bukan disuruh kirim ulang
+      let ke = 0;
+      const putus = { panggilChat: async () => { if (ke++) throw new Error('Connection error.'); return llmBerurutan([{ tool: 'atur_promo', args: { tanpa_batas: true } }]).panggilChat({ messages: [] }); } };
+      const cadangan = await buatAgent({ store, llm: putus }).prosesPesan({ jid, teks: 'hapus tanggal selesainya' });
+      assert.match(cadangan.join(' '), /udah kepasang, jalan terus/);
+      assert.equal(bacaDetailPromo(hariIni).sampai, null);
+
+      await kirim('stop promo', [{ tool: 'matikan_promo', args: {} }, 'Siap, udah aku matiin.']); // untuk semua orang, bukan cuma dirinya
+      assert.equal(bacaPromo(), null);
+      assert.equal(store.getUser(jid).profil._tanpa_promo, undefined);
+      store.close();
+    }),
+  );
+});
+
+test('admin: promo dicek dulu (link, terlalu panjang, tanggal lewat), bisa dijadwalkan, dan orang lain ditolak', async () => {
+  const { buatEksekutorTools } = require('../src/tools');
+  const { bacaPromo, bacaDetailPromo } = require('../src/promo');
+  const { geserTanggal, tanggalHariIniISO } = require('../src/waktu');
+  const hariIni = tanggalHariIniISO();
+  const store = buatDb(':memory:');
+  const [admin, biasa] = ['628971@s.whatsapp.net', '628972@s.whatsapp.net'];
+  for (const jid of [admin, biasa]) store.updateUser(jid, { nama: 'Uji', status: 'AKTIF' });
+  const tools = buatEksekutorTools(store);
+  const ctx = (jid) => ({ jid, pesanTambahan: [], pesanSebelum: [] });
+  await denganFile('filePromo', null, () =>
+    sebagaiAdmin(['628971'], async () => {
+      assert.match((await tools.atur_promo({ isi: 'diskon' }, ctx(biasa))).error, /BUKAN_ADMIN/);
+      for (const [args, galat] of [
+        [{}, /ISI_KOSONG/],
+        [{ isi: 'cek https://contoh.com' }, /ADA_LINK/],
+        [{ isi: 'x'.repeat(81) }, /KEPANJANGAN/],
+        [{ isi: 'diskon 10%', sampai: '27 Desember' }, /TANGGAL_SALAH/],
+        [{ isi: 'diskon 10%', sampai: geserTanggal(hariIni, -1) }, /TANGGAL_LEWAT/],
+      ]) assert.match((await tools.atur_promo(args, ctx(admin))).error, galat);
+      assert.equal(bacaDetailPromo(), null);
+
+      const mulai = geserTanggal(hariIni, 2);
+      assert.equal((await tools.atur_promo({ isi: 'diskon 10%', mulai, sampai: geserTanggal(hariIni, 3) }, ctx(admin))).ok, true);
+      assert.equal(bacaDetailPromo(hariIni).keadaan, 'TERJADWAL');
+      assert.equal(bacaPromo(hariIni), null);
+      assert.equal(bacaPromo(mulai), 'diskon 10%');
+
+      // Ralat isi tidak boleh diam-diam membuang jadwalnya, dan poster tanpa pesan ditanya dulu
+      const ralat = await tools.atur_promo({ isi: 'diskon 15%' }, ctx(admin));
+      assert.match(ralat.error, new RegExp(`TANGGAL_LAMA.*mulai: ${mulai}, sampai: `));
+      assert.match((await tools.atur_promo({ isi: 'diskon 15%', promo_lain: true }, { ...ctx(admin), fotoTanpaPesan: true })).error, /TANYA_DULU/);
+      assert.equal(bacaDetailPromo(hariIni).teks, 'diskon 10%');
+      const lain = await tools.atur_promo({ isi: 'diskon 15%', promo_lain: true }, ctx(admin));
+      assert.match(lain.sampai, /belum ada tanggal selesai/);
+
+      assert.match((await tools.matikan_promo({}, ctx(biasa))).error, /BUKAN_ADMIN/);
+      assert.equal(bacaPromo(hariIni), 'diskon 15%');
+    }),
+  );
+  store.close();
+});
+
+test('admin: tools promo hanya untuk admin, admin yang jadi peserta tetap didampingi, dan statusnya ikut ADMIN_JIDS', async () => {
+  const store = buatDb(':memory:');
+  const [peserta, baru] = ['628973@s.whatsapp.net', '628974@s.whatsapp.net'];
+  store.updateUser(peserta, { nama: 'Hadi', status: 'AKTIF' });
+  const namaTools = async (jid, teks = 'hai apa kabar hari ini') => {
+    let arg = null;
+    await buatAgent({ store, llm: { panggilChat: async (a) => { arg = { ...a, messages: [...a.messages] }; return jawab('Baik! 😊'); } } }).prosesPesan({ jid, teks });
+    return { tools: arg.tools.map((t) => t.function.name), sistem: arg.messages[0].content };
+  };
+  await denganFile('filePromo', null, async () => {
+    const tanpa = await namaTools(peserta);
+    assert.ok(!tanpa.tools.includes('atur_promo'));
+    assert.doesNotMatch(tanpa.sistem, /ORANG INI ADMIN/);
+    await sebagaiAdmin(['628973', '628974'], async () => {
+      const harian = await namaTools(peserta);
+      assert.ok(harian.tools.includes('atur_promo') && harian.tools.includes('catat_log_harian'));
+      assert.equal(store.getUser(peserta).status, 'AKTIF');
+      const admin = await namaTools(baru, 'halo');
+      assert.deepEqual(admin.tools, ['mulai_program_sendiri', 'atur_promo', 'matikan_promo']);
+      assert.match(admin.sistem, /BUKAN peserta/);
+
+      // Admin mau mencoba programnya: masuk kenalan dan tidak dikembalikan ke mode admin
+      await buatAgent({ store, llm: llmBerurutan([{ tool: 'mulai_program_sendiri', args: {} }, 'Asik! Mau benahi apa dulu?']) }).prosesPesan({ jid: baru, teks: 'aku mau coba programnya' });
+      assert.equal(store.getUser(baru).status, 'ONBOARDING');
+      assert.ok((await namaTools(baru, 'pengen kurus')).tools.includes('atur_promo'));
+      assert.equal(store.getUser(baru).status, 'ONBOARDING');
+      store.updateUser(baru, { status: 'ADMIN' });
+    });
+    await namaTools(baru); // nomornya sudah dicopot
+    assert.equal(store.getUser(baru).status, 'ONBOARDING');
+  });
+  store.db.prepare("UPDATE users SET profil_json = json_set(profil_json, '$._promo_terakhir', '2026-12-23') WHERE jid = ?").run(peserta);
+  assert.equal(store.hitungPromoTerkirim('2026-12-23'), 1);
+  store.close();
+});
