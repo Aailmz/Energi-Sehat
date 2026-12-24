@@ -98,6 +98,7 @@ Simpan video di `data/video-sambutan.mp4` (lokasi bisa diganti lewat `VIDEO_SAMB
 - Format: MP4 (H.264 + AAC), rasio 1:1, maksimal 60 detik.
 - `ffmpeg` perlu terpasang di server supaya video punya gambar pratinjau (`sudo apt install ffmpeg`).
 - Dikirim sekali per user baru. Kalau gagal terkirim, balasan teksnya tetap jalan.
+- Untuk uji coba, pakai video contoh 2 detik: `cp assets/video-testing.mp4 data/video-sambutan.mp4`. Selama terpasang, user baru juga menerimanya, jadi ganti dengan video asli atau hapus setelah selesai.
 
 ## Cara Menjalankan
 
