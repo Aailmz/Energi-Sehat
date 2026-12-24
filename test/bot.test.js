@@ -112,7 +112,7 @@ test('tools: tambah_jadwal memberi pesan error yang bisa diperbaiki AI', async (
   store.close();
 });
 
-test('agent: sapaan pertama Esti dari Energi Sehat, sebut manfaat & privasi, lalu tanya panggilan', async () => {
+test('agent: sapaan pertama Vita dari Energi Sehat, sebut manfaat & privasi, lalu tanya panggilan', async () => {
   const store = buatDb(':memory:');
   const agent = buatAgent({
     store,
@@ -122,7 +122,7 @@ test('agent: sapaan pertama Esti dari Energi Sehat, sebut manfaat & privasi, lal
   const jid = '6280001@s.whatsapp.net';
   const balasan = await agent.prosesPesan({ jid, teks: 'p', namaPengirim: '~Budi 🔥' });
   assert.equal(balasan.length, 2);
-  assert.match(balasan[0], /\*Esti\*, asisten AI dari \*Energi Sehat\*/);
+  assert.match(balasan[0], /\*Vita\*, asisten AI dari \*Energi Sehat\*/);
   assert.match(balasan[0], /rencana ringan/);
   assert.match(balasan[1], /hapus data/i);
   assert.doesNotMatch(balasan.join(' '), /10.15 menit/);
@@ -2059,7 +2059,7 @@ test('team hore: satu undangan dipakai banyak orang tanpa saling menggeser, klik
 
   const notif = [];
   const agent = buatAgent({ store, llm: llmTakBolehDipanggil(), kirimNotifKeJid: async (jid, pesan) => notif.push({ jid, pesan }) });
-  const teks = `Halo Esti, aku siap jadi Team Hore-nya Hadi! (${undangan.kode_undangan})`;
+  const teks = `Halo Vita, aku siap jadi Team Hore-nya Hadi! (${undangan.kode_undangan})`;
   await agent.prosesPesan({ jid: a, teks, namaPengirim: 'Siti 🔥' });
   await agent.prosesPesan({ jid: b, teks, namaPengirim: '~Toko Berkah' });
   assert.deepEqual(store.getTeamHoreMember(member).map((t) => t.supporter_jid).sort(), [a, b]);
@@ -2169,7 +2169,7 @@ test('agent: kartu kontak dikirim sekali setelah user membalas sapaan, tapi tida
 
 test('wa: kartu kontak memakai nomor akun yang tersambung, bukan nomor di .env', () => {
   const { susunKontenWa } = require('../src/wa');
-  const pesan = { kontak: { nama: 'Esti Energi Sehat', organisasi: 'Energi Sehat', nomor: '620000' } };
+  const pesan = { kontak: { nama: 'Vita Energi Sehat', organisasi: 'Energi Sehat', nomor: '620000' } };
   assert.deepEqual(susunKontenWa('halo'), { text: 'halo' });
   assert.match(susunKontenWa(pesan, '6281234:7@s.whatsapp.net').contacts.contacts[0].vcard, /waid=6281234:\+6281234/);
   assert.match(susunKontenWa(pesan, '').contacts.contacts[0].vcard, /waid=620000:/);
@@ -2457,7 +2457,7 @@ test('scheduler: info promo dikirim 10 menit setelah obrolan selesai, sekali seh
   });
 });
 
-test('scheduler: Esti mengajak ngobrol duluan sekali sehari, tidak mengulang sebelum dibalas, dan menghormati batasnya', async () => {
+test('scheduler: Vita mengajak ngobrol duluan sekali sehari, tidak mengulang sebelum dibalas, dan menghormati batasnya', async () => {
   const buat = (fields = {}) => {
     const store = buatDb(':memory:');
     const jid = '628959@s.whatsapp.net';
