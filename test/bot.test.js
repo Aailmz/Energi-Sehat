@@ -2301,6 +2301,7 @@ test('format: paragraf panjang dipecah di batas kalimat, emoji ikut kalimatnya, 
   assert.match(hasil[0], /^Mantap, Bang Hadi! 🎉/);
   assert.equal(hasil.join(' '), panjang); // tidak ada kata yang hilang
   assert.ok(!hasil.some((p) => p.endsWith('dr.')));
+  assert.doesNotMatch(pendekkanParagraf('Posternya kebaca jelas nih, isinya diskon s.d. 30% semua kelas yoga dan pilates di studio partner, min. transaksi Rp200rb. Mau aku pasang?'), /(?:s\.d|min)\.\n/);
   assert.deepEqual(
     pendekkanParagraf('Pengingat pertama datang hari ini, *Rabu 23 Des jam 16:00*, jadi bentar lagi 😄 Targetnya tetap 3x seminggu ya, kalau ada yang bolong santai aja.').split('\n\n').length,
     2,
