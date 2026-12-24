@@ -500,10 +500,11 @@ function buatAgent({ store, llm, kirimNotifKeJid = null, simpanKontak = null, ek
   async function simpanKontakUser(jid) {
     if (!simpanKontak) return;
     try {
-      const { nama, profil } = store.getUser(jid) || {};
-      if (!nama || !profil?._kontak_terkirim || profil._kontak_disimpan) return;
-      await simpanKontak(jid, `${nama} (${config.botName})`);
-      if (store.getUser(jid)) store.updateUser(jid, { profil: { _kontak_disimpan: true } });
+      const { nama, profil, status } = store.getUser(jid) || {};
+      // Member yang programnya sudah jalan sebelum ada kartu kontak tetap ikut disimpan
+      if (!nama || profil._kontak_disimpan || !(profil._kontak_terkirim || status === 'AKTIF')) return;
+      const tersimpan = await simpanKontak(jid, `${nama} (${config.botName})`);
+      if (tersimpan && store.getUser(jid)) store.updateUser(jid, { profil: { _kontak_disimpan: true } });
     } catch (err) {
       console.error(`⚠️ Gagal menyimpan kontak ${jid}:`, err.message);
     }

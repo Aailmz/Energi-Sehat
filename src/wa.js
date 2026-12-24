@@ -84,10 +84,13 @@ function buatKoneksiWa({ mediaHandler, onPesanSiap }) {
 
   /**
    * Simpan nomor user ke kontak akun bot. Status WA hanya sampai ke orang yang nomornya ada di kontak pengirim.
+   * Mengembalikan false kalau belum bisa disimpan (WA terputus, atau nomor aslinya disembunyikan).
    */
   async function simpanKontak(jid, nama) {
-    if (!sock || !jid.endsWith('@s.whatsapp.net')) return;
+    if (!sock || !jid.endsWith('@s.whatsapp.net')) return false;
     await sock.addOrEditContact(jid, { fullName: nama, firstName: nama, saveOnPrimaryAddressbook: true });
+    console.log(`👤 Kontak disimpan: ${nama}`);
+    return true;
   }
 
   async function setPresence(jid, status) {
