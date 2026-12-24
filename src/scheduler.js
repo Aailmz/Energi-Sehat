@@ -46,7 +46,7 @@ const PROMO_MAKS_MENIT = 40;
 const JAM_PROMO = ['08:00', '21:00'];
 const POLA_LAGI_SUSAH = /\b(?:sakit|demam|meriang|pusing|nyeri|muntah|diare|rawat inap|opname|berduka|meninggal|sedih|nangis|depresi|stres+|putus asa)\b/i;
 const POLA_GULA_DARAH = /diabet|kencing manis|gula darah/i;
-// Esti baru mengajak ngobrol duluan kalau sudah 3 jam sepi, dan tidak berdekatan dengan pengingat berikutnya
+// Vita baru mengajak ngobrol duluan kalau sudah 3 jam sepi, dan tidak berdekatan dengan pengingat berikutnya
 const INISIATIF_MIN_SEPI_MS = 3 * 60 * 60 * 1000;
 const INISIATIF_JARAK_PENGINGAT_MENIT = 120;
 const TOKEN_LEWATI = 'SKIP';
@@ -425,7 +425,7 @@ function buatScheduler({ store, llm, kirimPesan: kirimLangsung, jedaKirimMs = [0
   }
 
   /**
-   * 2f. Esti mengajak ngobrol duluan saat user sepi, maksimal sekali sehari dan tidak diulang sebelum dibalas.
+   * 2f. Vita mengajak ngobrol duluan saat user sepi, maksimal sekali sehari dan tidak diulang sebelum dibalas.
    */
   async function jalankanInisiatif(sekarang = new Date()) {
     if (!config.chat.jamInisiatif) return 0;

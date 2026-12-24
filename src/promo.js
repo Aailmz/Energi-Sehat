@@ -6,7 +6,7 @@ const { tanggalHariIniISO, tanggalValid } = require('./waktu');
 /**
  * Promo disimpan di file teks (default data/promo.txt) dan dibaca ulang setiap kali dipakai, jadi tidak perlu restart.
  * Diisi lewat chat admin atau diedit langsung. Baris berawalan "#" diabaikan; "mulai: 2026-12-25" dan "sampai: 2026-12-31" opsional.
- * File kosong atau tidak ada = tidak ada promo, dan Esti tidak menyebut promo sama sekali.
+ * File kosong atau tidak ada = tidak ada promo, dan Vita tidak menyebut promo sama sekali.
  */
 function bacaFile() {
   try {

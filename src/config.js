@@ -19,7 +19,7 @@ const config = {
   // Nama program/brand (dipakai di sapaan pembuka, undangan Team Hore, dan rekap)
   botName: (process.env.BOT_NAME || 'Energi Sehat').trim(),
   // Nama persona pendamping (hanya disebut di sapaan pembuka)
-  personaName: (process.env.BOT_PERSONA_NAME || 'Esti').trim(),
+  personaName: (process.env.BOT_PERSONA_NAME || 'Vita').trim(),
   botPhoneNumber: String(process.env.BOT_PHONE_NUMBER || '').replace(/\D/g, ''),
   // Channel WhatsApp komunitas (kosongkan CHANNEL_URL= di .env untuk mematikan)
   channelUrl: (process.env.CHANNEL_URL ?? 'https://whatsapp.com/channel/0029VbEeIgd8fewlcf9GAH3t').trim(),
@@ -51,7 +51,7 @@ const config = {
     batasHariDiam: Math.max(1, Number(process.env.BATAS_HARI_DIAM || 7)),
     // Jeda acak antar pesan otomatis supaya kiriman tidak meledak bersamaan
     jedaKirimOtomatisMs: [1500, 4000],
-    // Rentang jam lokal user saat Esti boleh mengajak ngobrol duluan (kosongkan JAM_INISIATIF= untuk mematikan)
+    // Rentang jam lokal user saat Vita boleh mengajak ngobrol duluan (kosongkan JAM_INISIATIF= untuk mematikan)
     jamInisiatif: parseRentangJam(process.env.JAM_INISIATIF ?? '10:00-19:00'),
   },
 
@@ -64,7 +64,7 @@ const config = {
     jamRekapMingguanWib: process.env.JAM_REKAP_MINGGUAN_WIB || '19:30',
   },
 
-  // Nomor yang boleh mengatur promo lewat chat biasa dengan Esti (lihat src/admin.js)
+  // Nomor yang boleh mengatur promo lewat chat biasa dengan Vita (lihat src/admin.js)
   adminJids: parseList(process.env.ADMIN_JIDS),
   whitelistJids: parseList(process.env.WHITELIST_JIDS),
   dbPath: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'energi-sehat.db'),

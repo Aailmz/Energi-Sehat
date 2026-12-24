@@ -663,7 +663,7 @@ function buatPromptAdmin(user, isPesanPertama = false) {
 }
 
 /**
- * Esti mengajak ngobrol duluan saat user sedang sepi, supaya kenalan berlanjut pelan-pelan tanpa mewawancarai.
+ * Vita mengajak ngobrol duluan saat user sedang sepi, supaya kenalan berlanjut pelan-pelan tanpa mewawancarai.
  */
 function buatPromptInisiatif(user, { history = [], logs = [], zona = zonaUser(user), sekarang = new Date() } = {}) {
   const p = user.profil || {};

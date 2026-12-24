@@ -20,7 +20,7 @@ const baris = (awalan, nilai) => {
 
 /**
  * Kartu rencana singkat yang dikirim otomatis setelah rencana disepakati. Isinya poin saja;
- * alasan, manfaat, dan teknik dijelaskan Esti kalau diminta.
+ * alasan, manfaat, dan teknik dijelaskan Vita kalau diminta.
  */
 function buatKartuRencana(user, jadwals = []) {
   const plan = user?.plan || {};
