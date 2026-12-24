@@ -1,30 +1,30 @@
 # Bot Energi Sehat
 
-Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari Energi Sehat**, yang membantu menyusun rencana kebiasaan sehat sesuai keseharian user, mengingatkan di jam yang user pilih, dan mencatat progres lewat chat, voice note, atau foto.
+Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Vita dari Energi Sehat**, yang membantu menyusun rencana kebiasaan sehat sesuai keseharian user, mengingatkan di jam yang user pilih, dan mencatat progres lewat chat, voice note, atau foto.
 
-## Karakter Esti
+## Karakter Vita
 - **Hangat, sabar, dan suportif**, seperti teman yang paham kesehatan. Bukan personal trainer yang galak, bukan dokter, bukan robot pengingat. Tidak menghakimi saat user bolong.
-- Nama Esti hanya disebut sekali di sapaan pembuka. Kalau ditanya, Esti jujur bahwa dia asisten AI.
+- Nama Vita hanya disebut sekali di sapaan pembuka. Kalau ditanya, Vita jujur bahwa dia asisten AI.
 - Memanggil user dengan sopan sesuai pilihannya (Mas/Mbak/Kak/Pak/Bu + nama). Gaya bahasa bisa diubah kapan saja, misalnya bahasa daerah atau lebih santai.
-- **Pertanyaan kesehatan tetap dijawab** secara edukatif (angka normal, penyebab umum, tips aman, tanda harus ke dokter) dengan disclaimer ringan. Esti tidak memberi diagnosis pasti, tidak mengubah dosis obat, dan **tidak pernah menulis link**.
-- **Tanda bahaya** (nyeri dada, gejala stroke, sesak berat, pingsan/kejang, perdarahan, keinginan menyakiti diri, tensi atau gula darah ekstrem) dideteksi otomatis. Esti lalu mengutamakan arahan ke IGD atau 119/112.
+- **Pertanyaan kesehatan tetap dijawab** secara edukatif (angka normal, penyebab umum, tips aman, tanda harus ke dokter) dengan disclaimer ringan. Vita tidak memberi diagnosis pasti, tidak mengubah dosis obat, dan **tidak pernah menulis link**.
+- **Tanda bahaya** (nyeri dada, gejala stroke, sesak berat, pingsan/kejang, perdarahan, keinginan menyakiti diri, tensi atau gula darah ekstrem) dideteksi otomatis. Vita lalu mengutamakan arahan ke IGD atau 119/112.
 
 ## Gaya Chat
 - Maksimal **2 bubble** per balasan, paragraf pendek (sekitar 3 baris di layar HP), dan emoji secukupnya. Paragraf yang kepanjangan dipecah otomatis di `src/format.js`.
 - Pertanyaan tertutup memakai **pilihan bernomor** (`1. Mau`, `2. Nanti dulu`). User cukup membalas angkanya.
-- Rencana ditulis per poin. Penjelasan lengkap baru diberikan kalau user memintanya, dan Esti yang menawarkan.
+- Rencana ditulis per poin. Penjelasan lengkap baru diberikan kalau user memintanya, dan Vita yang menawarkan.
 - Obrolan harian ditutup dengan pernyataan, bukan pancingan seperti "lanjut terus?" atau "gimana?".
 
 ## Alur User
 1. **Kenalan singkat.** Sapaan pembuka dan tanya panggilan, video note sambutan (kalau filenya ada), lalu ajakan simpan nomor lewat kartu kontak. Masing-masing sekali saja.
-2. **Tawaran program.** Setelah sekitar 3 sampai 4 balasan user, Esti memberi 1 insight dari ceritanya dan menawarkan program dengan pilihan bernomor.
-3. **Susun rencana.** Umur, jenis kelamin, cedera/penyakit, dan kehamilan (bila relevan) dicek dulu, lalu Esti mengusulkan rencana dan jam pengingat. Setelah disimpan, user menerima **kartu ringkasan rencana** (fokus, jadwal, Plan B, hal yang perlu diperhatikan).
-4. **Team Hore.** Esti bertanya dulu apakah user mau ditemani. **Undangan siap terusin** baru dikirim kalau user setuju.
-5. **Harian.** User lapor kapan saja. Esti mencatat, memberi 1 insight, dan menyesuaikan rencana bila perlu.
+2. **Tawaran program.** Setelah sekitar 3 sampai 4 balasan user, Vita memberi 1 insight dari ceritanya dan menawarkan program dengan pilihan bernomor.
+3. **Susun rencana.** Umur, jenis kelamin, cedera/penyakit, dan kehamilan (bila relevan) dicek dulu, lalu Vita mengusulkan rencana dan jam pengingat. Setelah disimpan, user menerima **kartu ringkasan rencana** (fokus, jadwal, Plan B, hal yang perlu diperhatikan).
+4. **Team Hore.** Vita bertanya dulu apakah user mau ditemani. **Undangan siap terusin** baru dikirim kalau user setuju.
+5. **Harian.** User lapor kapan saja. Vita mencatat, memberi 1 insight, dan menyesuaikan rencana bila perlu.
 
 ## Fitur
 - **Model AI bertingkat:** `AI_MODEL_SMART` untuk onboarding, evaluasi mingguan, & obrolan dengan Team Hore, `AI_MODEL_CHEAP` untuk obrolan harian, pengingat, dan sapaan, serta `AI_MODEL_MEDIA` untuk voice note & foto (estimasi kalori, layar tensi, timbangan).
-- **Profil otomatis:** setiap giliran, model hemat mengekstrak info baru di belakang layar (panggilan, kondisi, kebiasaan, domisili, catatan peristiwa). Ada juga `faktor_kesehatan` dinamis (stres, lembur, riwayat keluarga, gula/garam/kafein, dan lain-lain) yang digabung tanpa menghapus faktor lama. Di mode harian, Esti sesekali menggali faktor ini dengan halus.
+- **Profil otomatis:** setiap giliran, model hemat mengekstrak info baru di belakang layar (panggilan, kondisi, kebiasaan, domisili, catatan peristiwa). Ada juga `faktor_kesehatan` dinamis (stres, lembur, riwayat keluarga, gula/garam/kafein, dan lain-lain) yang digabung tanpa menghapus faktor lama. Di mode harian, Vita sesekali menggali faktor ini dengan halus.
 - **Catatan harian:** olahraga, makanan, tensi, gula darah, berat badan, rokok, tidur, air, izin. Laporan dobel tidak tercatat dua kali. Catatan yang salah bisa dikoreksi atau dihapus lewat obrolan ("tensi tadi salah, harusnya 130/90").
 - **Pengingat yang sadar konteks:**
   - Pengingat dilewati kalau user sedang izin, dan berubah jadi apresiasi kalau rutinitasnya sudah dilakukan.
@@ -37,10 +37,10 @@ Pendamping hidup sehat 1-on-1 lewat WhatsApp. User ngobrol dengan **Esti dari En
   - Orang yang bergabung ditanya langsung nama dan hubungannya, dikirimi kartu kontak, lalu ditawari info komunitas dan programnya sendiri. Kalau dia ikut, dia nanti juga ditawari undangan Team Hore-nya sendiri, dan orang yang dia dukung disarankan jadi yang pertama dikirimi.
   - Team Hore menerima kabar mingguan dan kabar saat member mulai kendor (maksimal 2 kali per masa sepi). Angka medis dan isi obrolan tetap privat. Balas `stop` untuk berhenti.
   - Kalau member mengeluarkan seseorang, link lamanya ikut mati dan undangan berikutnya memakai kode baru.
-- **Komunitas & channel:** info resmi Energi Sehat, Elowrie, dan link channel ada di `src/komunitas.js`, dikirim sebagai template. Member menerimanya sekali setelah evaluasi mingguan pertama; Team Hore saat ingin tahu lebih banyak. Esti dilarang mengklaim khasiat produk atau mengarang promo.
+- **Komunitas & channel:** info resmi Energi Sehat, Elowrie, dan link channel ada di `src/komunitas.js`, dikirim sebagai template. Member menerimanya sekali setelah evaluasi mingguan pertama; Team Hore saat ingin tahu lebih banyak. Vita dilarang mengklaim khasiat produk atau mengarang promo.
 - **Anti-spam:** pengingat dan rekap diistirahatkan kalau user diam lebih dari 7 hari (nyala lagi begitu dia membalas), dan pesan otomatis dikirim dengan jeda acak.
-- **Mengajak ngobrol duluan:** kalau user sepi, Esti menyapa dengan topik yang nyambung dengan rencananya, maksimal sekali sehari di rentang `JAM_INISIATIF`. Tidak dikirim kalau obrolan terakhir kurang dari 3 jam lalu, sapaan sebelumnya belum dibalas, ada pengingat dalam 2 jam, atau user sedang jeda. User bisa mematikannya lewat obrolan ("jangan chat duluan ya").
-- **Admin lewat chat:** nomor di `ADMIN_JIDS` bisa mengatur promo sambil ngobrol biasa dengan Esti, lihat [Admin & Promo](#admin--promo).
+- **Mengajak ngobrol duluan:** kalau user sepi, Vita menyapa dengan topik yang nyambung dengan rencananya, maksimal sekali sehari di rentang `JAM_INISIATIF`. Tidak dikirim kalau obrolan terakhir kurang dari 3 jam lalu, sapaan sebelumnya belum dibalas, ada pengingat dalam 2 jam, atau user sedang jeda. User bisa mematikannya lewat obrolan ("jangan chat duluan ya").
+- **Admin lewat chat:** nomor di `ADMIN_JIDS` bisa mengatur promo sambil ngobrol biasa dengan Vita, lihat [Admin & Promo](#admin--promo).
 - **Evaluasi mingguan** setiap Minggu malam, dengan pilihan rencana tetap, diringanin, atau dinaikin. Dilewati untuk rencana yang baru berjalan kurang dari 4 hari. Hari izin tidak dihitung sebagai hari bolong.
 - **Hapus data:** user mengetik `hapus data`, lalu membalas `YA HAPUS` dalam 10 menit. Semua profil, rencana, jadwal, catatan, riwayat obrolan, dan relasi Team Hore terhapus permanen.
 - **Lapisan WhatsApp:** pesan beruntun digabung, satu user diproses berurutan (tidak paralel), mendukung voice note, foto, stiker, dokumen, dan kutipan balasan. Grup dan channel diabaikan.
@@ -72,13 +72,13 @@ Admin cukup chat ke nomor bot seperti ke rekan kerja, tanpa format perintah. Tek
 
 Aturannya:
 
-- Setiap promo baru, Esti menunjukkan contoh pesan yang bakal diterima user.
+- Setiap promo baru, Vita menunjukkan contoh pesan yang bakal diterima user.
 - Admin yang bukan peserta tidak ditanya soal kesehatan dan tidak ditawari program. Kalau mau mencoba sebagai user, tinggal bilang "aku mau coba programnya".
 - Admin yang juga peserta tetap didampingi seperti biasa di chat yang sama.
 - Data dan isi obrolan user lain tetap privat, termasuk dari admin. Kirim serentak ke semua user belum tersedia.
 - Detail promonya tetap diunggah manual ke status WhatsApp nomor bot.
 
-Cara promo sampai ke user: ajakan cek status WhatsApp dikirim 10 sampai 40 menit setelah obrolan selesai, maksimal sekali sehari, jam 08:00 sampai 21:00 waktu user. Tidak dikirim kalau user sedang sakit, sedih, izin, jeda, atau sudah membalas `stop promo`. Kalau tidak ada promo, Esti tidak menyebut promo sama sekali.
+Cara promo sampai ke user: ajakan cek status WhatsApp dikirim 10 sampai 40 menit setelah obrolan selesai, maksimal sekali sehari, jam 08:00 sampai 21:00 waktu user. Tidak dikirim kalau user sedang sakit, sedih, izin, jeda, atau sudah membalas `stop promo`. Kalau tidak ada promo, Vita tidak menyebut promo sama sekali.
 
 Promo tersimpan di `data/promo.txt` (lokasi bisa diganti lewat `FILE_PROMO`) dan boleh juga diedit langsung, tanpa restart:
 
